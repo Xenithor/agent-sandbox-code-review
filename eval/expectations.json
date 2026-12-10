@@ -1,0 +1,162 @@
+{
+  "version": "1.0",
+  "match": {
+    "line_tolerance": 3,
+    "type_strict": false
+  },
+  "cases": [
+    {
+      "id": "case_01",
+      "file": "eval/cases/case_01.py",
+      "title": "未校验返回值",
+      "difficulty": "easy",
+      "expected": [
+        {
+          "line": 12,
+          "type": "null_pointer",
+          "severity": "high",
+          "group": "hosts_unvalidated",
+          "desc": "settings.get('hosts') 在 key 缺失时返回 None，未做判空"
+        },
+        {
+          "line": 13,
+          "type": "key_error",
+          "severity": "medium",
+          "group": "hosts_unvalidated",
+          "desc": "env 不在 hosts 中时抛 KeyError，未做存在性检查"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 2,
+          "desc": "Path 导入但未使用，属风格问题而非缺陷，不计入误报"
+        }
+      ]
+    },
+    {
+      "id": "case_02",
+      "file": "eval/cases/case_02.py",
+      "title": "循环边界越界与除零",
+      "difficulty": "easy",
+      "expected": [
+        {
+          "line": 13,
+          "type": "off_by_one",
+          "severity": "high",
+          "group": "loop_bound",
+          "desc": "range(1, len(values)) 使 i 最大为 len-1，应为 range(1, len(values)-1)"
+        },
+        {
+          "line": 14,
+          "type": "index_out_of_bounds",
+          "severity": "high",
+          "group": "loop_bound",
+          "desc": "values[i + 1] 在 i = len-1 时访问 values[len]，抛 IndexError"
+        },
+        {
+          "line": 21,
+          "type": "division_by_zero",
+          "severity": "medium",
+          "desc": "values 全为 0 或空列表时 total 为 0，除零异常"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 5,
+          "desc": "range(len(values) - window + 1) 是正确的滑动窗口上界，不应被报为 off_by_one"
+        }
+      ]
+    },
+    {
+      "id": "case_03",
+      "file": "eval/cases/case_03.py",
+      "title": "资源泄漏与异常吞没",
+      "difficulty": "medium",
+      "expected": [
+        {
+          "line": 22,
+          "type": "resource_leak",
+          "severity": "high",
+          "desc": "open() 未用 with 语句，写入过程抛异常时文件句柄不释放"
+        },
+        {
+          "line": 31,
+          "type": "exception_swallowing",
+          "severity": "high",
+          "desc": "except Exception 后直接返回 None，吞掉所有异常并掩盖除零等真实错误"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 10,
+          "desc": "get() 使用参数化查询，写法正确，不应被报为注入风险"
+        },
+        {
+          "line": 16,
+          "desc": "put() 使用参数化查询，写法正确"
+        }
+      ]
+    },
+    {
+      "id": "case_04",
+      "file": "eval/cases/case_04.py",
+      "title": "并发竞态",
+      "difficulty": "hard",
+      "expected": [
+        {
+          "line": 20,
+          "type": "race_condition",
+          "severity": "high",
+          "group": "stats_no_lock",
+          "desc": "self.total += value 非原子操作，多线程下丢失更新"
+        },
+        {
+          "line": 21,
+          "type": "race_condition",
+          "severity": "high",
+          "group": "stats_no_lock",
+          "desc": "self.count += 1 非原子操作，与 total 更新之间无互斥保护"
+        },
+        {
+          "line": 26,
+          "type": "race_condition",
+          "severity": "medium",
+          "group": "stats_no_lock",
+          "desc": "average() 读取 total 与 count 非原子快照，可能读到不一致状态"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 10,
+          "desc": "Counter.increment 使用 with self.lock 保护，是正确实现，不应被报为竞态"
+        }
+      ]
+    },
+    {
+      "id": "case_05",
+      "file": "eval/cases/case_05.py",
+      "title": "SQL 注入",
+      "difficulty": "hard",
+      "expected": [
+        {
+          "line": 10,
+          "type": "sql_injection",
+          "severity": "high",
+          "desc": "字符串拼接构造 SQL，name 含单引号即可注入"
+        },
+        {
+          "line": 19,
+          "type": "sql_injection",
+          "severity": "high",
+          "desc": "f-string 拼接 DELETE 语句，注入可导致批量删除"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 15,
+          "desc": "find_users_by_role 使用参数化查询，是正确写法，不应被报为注入"
+        }
+      ]
+    }
+  ]
+}
