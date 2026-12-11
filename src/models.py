@@ -33,13 +33,14 @@ PROVIDERS = {
 }
 
 NO_TEMPERATURE = ("reasoner",)
+NO_TOOLS = ()
 
 
 def _provider_for(model):
     return "deepseek" if model.startswith("deepseek") else "dashscope"
 
 
-def _call(model, messages, tools=None, temperature=0.0):
+def _call(model, messages, tools=None, temperature=0.0, force_tool=True):
     provider = PROVIDERS[_provider_for(model)]
     kwargs = {
         "model": provider["prefix"] + model,
@@ -52,18 +53,21 @@ def _call(model, messages, tools=None, temperature=0.0):
         kwargs["temperature"] = temperature
     if tools:
         kwargs["tools"] = tools
-        kwargs["tool_choice"] = {"type": "function", "function": {"name": tools[0]["function"]["name"]}}
+        if force_tool:
+            kwargs["tool_choice"] = {"type": "function", "function": {"name": tools[0]["function"]["name"]}}
+        else:
+            kwargs["tool_choice"] = "auto"
     return litellm.completion(**kwargs)
 
 
-def _call_with_fallback(model, messages, tools=None, temperature=0.0):
+def _call_with_fallback(model, messages, tools=None, temperature=0.0, force_tool=True):
     try:
-        return _call(model, messages, tools, temperature), model
+        return _call(model, messages, tools, temperature, force_tool), model
     except Exception as exc:
         if model == FALLBACK_MODEL:
             raise
         print(f"[降级] {model} 失败（{type(exc).__name__}: {exc}）→ {FALLBACK_MODEL}")
-        return _call(FALLBACK_MODEL, messages, tools, temperature), FALLBACK_MODEL
+        return _call(FALLBACK_MODEL, messages, tools, temperature, force_tool), FALLBACK_MODEL
 
 
 def complete(role, messages, temperature=0.0):
@@ -92,7 +96,7 @@ def _parse_json(text):
 def structured(role, messages, schema, max_retries=2):
     model = ROLE_MODEL[role]
     tools = _tool_schema(schema)
-    supports_tools = not any(tag in model for tag in NO_TEMPERATURE)
+    supports_tools = not any(tag in model for tag in NO_TOOLS)
 
     if not supports_tools:
         messages = messages + [{
