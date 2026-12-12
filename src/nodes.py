@@ -3,6 +3,7 @@ import json
 from langgraph.graph import END, START, StateGraph
 
 from src.models import ROLE_MODEL, _call_with_fallback, structured
+from src.prompts import render
 from src.schemas import (
     Decision,
     ReviewOutput,
@@ -14,44 +15,6 @@ from src.tools import TOOL_SCHEMAS, call_tool
 
 MAX_ROUNDS = 2
 MAX_TOOL_CALLS = 6
-
-REVIEWER_PROMPT = """你是代码审查员。审查文件 {path}。
-
-工作流程：
-1. 先调用 run_linter 获取静态检查结果
-2. 调用 read_file 阅读代码，理解逻辑
-3. 需要确认跨文件影响时，调用 grep 查引用
-
-报告原则：
-- 不要重复报告 run_linter 已经指出的问题
-- 只报告工具无法覆盖的问题：业务逻辑错误、并发缺陷、设计问题
-- 每条问题必须给出 evidence（工具输出或代码片段）
-- 行号必须准确
-- 没有问题就返回空列表，不要为了凑数编造
-
-代码：
-{code}"""
-
-VERIFIER_PROMPT = """你是代码审查复核员。文件 {path} 有 {count} 条待核实的问题。
-
-对每条问题，判断它是否真实存在：
-- confirmed：证据充分，问题真实
-- rejected：误报，或该写法是正确的实现
-
-你可以调用 read_file / grep / run_linter 查证。
-
-待核实问题：
-{issues}"""
-
-SUMMARIZER_PROMPT = """你是代码审查报告撰写员。文件 {path} 已完成审查和复核。
-
-请基于已确认的问题撰写报告：
-- summary：一句话概括结论
-- issues：按严重程度排序
-- notes：补充说明
-
-已确认问题：
-{issues}"""
 
 
 def _run_tools(role, messages, budget):
@@ -100,7 +63,7 @@ def _run_tools(role, messages, budget):
 
 def reviewer(state: ReviewState) -> dict:
     path = state["file_path"]
-    prompt = REVIEWER_PROMPT.format(path=path, code=state["code"])
+    prompt = render("reviewer", path=path, code=state["code"])
     messages = [{"role": "user", "content": prompt}]
 
     messages, tool_results, calls = _run_tools("reviewer", messages, MAX_TOOL_CALLS)
@@ -126,7 +89,7 @@ def verifier(state: ReviewState) -> dict:
         f"    证据：{issue.evidence}"
         for i, issue in enumerate(review.issues)
     )
-    prompt = VERIFIER_PROMPT.format(path=state["file_path"], count=len(review.issues), issues=issues_text)
+    prompt = render("verifier", path=state["file_path"], count=len(review.issues), issues=issues_text)
     messages = [{"role": "user", "content": prompt}]
 
     messages, tool_results, calls = _run_tools("verifier", messages, MAX_TOOL_CALLS)
@@ -177,7 +140,7 @@ def summarizer(state: ReviewState) -> dict:
             f"第 {issue.line} 行（{reason}）" for issue, reason in rejected
         )
 
-    prompt = SUMMARIZER_PROMPT.format(path=state["file_path"], issues=issues_text)
+    prompt = render("summarizer", path=state["file_path"], issues=issues_text)
     output, _ = structured("summarizer", [{"role": "user", "content": prompt}], ReviewReport)
     output.notes = notes
 

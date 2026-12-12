@@ -1,0 +1,1 @@
+{"time": "2026-12-11T23:14:00", "prompts": {"reviewer": "v1", "verifier": "v1", "summarizer": "v1"}, "cases": 5, "recall": 1.0, "strict_recall": 0.5, "precision": 0.6111, "trap_rate": 0.0556, "reported": 18, "false_positives": 6, "trap_hits": 1}

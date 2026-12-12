@@ -1,10 +1,15 @@
 import argparse
+import json
 import sys
+from datetime import datetime
 from pathlib import Path
 
 from src.nodes import graph
+from src.prompts import active_versions
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+BASELINE_FILE = BASE_DIR / "eval" / "baselines.jsonl"
+METRICS = ("recall", "strict_recall", "precision", "trap_rate")
 
 
 def review_file(path):
@@ -65,6 +70,38 @@ def cmd_review(path):
     return 0
 
 
+def record_baseline(summary):
+    record = {
+        "time": datetime.now().isoformat(timespec="seconds"),
+        "prompts": active_versions(),
+        "cases": summary["cases"],
+        **{k: round(summary[k], 4) for k in METRICS},
+        "reported": summary["reported"],
+        "false_positives": summary["false_positives"],
+        "trap_hits": summary["trap_hits"],
+    }
+
+    last = None
+    if BASELINE_FILE.exists():
+        lines = BASELINE_FILE.read_text(encoding="utf-8").strip().splitlines()
+        if lines:
+            last = json.loads(lines[-1])
+
+    with BASELINE_FILE.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    print(f"\n── 基线已记录：{BASELINE_FILE.name}")
+    print(f"   提示版本 {record['prompts']}")
+    if last:
+        print(f"   对比上一版（{last['time']}，{last['prompts']}）：")
+        for key in METRICS:
+            delta = record[key] - last[key]
+            arrow = "↑" if delta > 0 else "↓" if delta < 0 else "="
+            print(f"   {key:14} {last[key]:>7.1%} → {record[key]:>7.1%}  {arrow} {abs(delta):.1%}")
+    else:
+        print("   首次记录，无对比")
+
+
 def cmd_eval(case_ids):
     sys.path.insert(0, str(BASE_DIR))
     from eval.run_eval import evaluate, report
@@ -74,7 +111,8 @@ def cmd_eval(case_ids):
         return result["report"].issues if result["report"] else []
 
     results = evaluate(review_fn, case_ids or None)
-    report(results)
+    summary = report(results)
+    record_baseline(summary)
     return 0
 
 

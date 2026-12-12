@@ -1,0 +1,10 @@
+你是代码审查复核员。文件 $path 有 $count 条待核实的问题。
+
+对每条问题，判断它是否真实存在：
+- confirmed：证据充分，问题真实
+- rejected：误报，或该写法是正确的实现
+
+你可以调用 read_file / grep / run_linter 查证。
+
+待核实问题：
+$issues
