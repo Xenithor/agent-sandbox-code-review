@@ -1,1 +1,3 @@
 {"time": "2026-12-11T23:14:00", "prompts": {"reviewer": "v1", "verifier": "v1", "summarizer": "v1"}, "cases": 5, "recall": 1.0, "strict_recall": 0.5, "precision": 0.6111, "trap_rate": 0.0556, "reported": 18, "false_positives": 6, "trap_hits": 1}
+{"time": "2026-12-13T14:27:20", "prompts": {"reviewer": "v2", "verifier": "v1", "summarizer": "v1"}, "cases": 5, "recall": 0.625, "strict_recall": 0.5, "precision": 0.8571, "trap_rate": 0.0, "reported": 7, "false_positives": 1, "trap_hits": 0}
+{"time": "2026-12-13T14:44:48", "prompts": {"reviewer": "v3", "verifier": "v1", "summarizer": "v1"}, "cases": 5, "recall": 0.75, "strict_recall": 0.5, "precision": 0.8, "trap_rate": 0.1, "reported": 10, "false_positives": 1, "trap_hits": 1}
