@@ -1,5 +1,6 @@
 import json
 import os
+from contextvars import ContextVar
 from pathlib import Path
 
 import litellm
@@ -9,6 +10,31 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 litellm.drop_params = True
+
+USAGE: ContextVar = ContextVar("usage", default=None)
+
+
+def usage_snapshot():
+    """返回当前累计的 usage 列表；未启用追踪时为 None。"""
+    return USAGE.get()
+
+
+def _record_usage(resp, model):
+    bucket = USAGE.get()
+    if bucket is None:
+        return
+    u = getattr(resp, "usage", None)
+    if u is None:
+        return
+    hidden = getattr(resp, "_hidden_params", None) or {}
+    bucket.append({
+        "model": model,
+        "prompt_tokens": getattr(u, "prompt_tokens", 0) or 0,
+        "completion_tokens": getattr(u, "completion_tokens", 0) or 0,
+        "total_tokens": getattr(u, "total_tokens", 0) or 0,
+        "cost": hidden.get("response_cost"),
+        "latency_ms": hidden.get("_response_ms"),
+    })
 
 ROLE_MODEL = {
     "reviewer": os.getenv("MODEL_REVIEWER", "deepseek-reasoner"),
@@ -57,7 +83,9 @@ def _call(model, messages, tools=None, temperature=0.0, force_tool=True):
             kwargs["tool_choice"] = {"type": "function", "function": {"name": tools[0]["function"]["name"]}}
         else:
             kwargs["tool_choice"] = "auto"
-    return litellm.completion(**kwargs)
+    resp = litellm.completion(**kwargs)
+    _record_usage(resp, model)
+    return resp
 
 
 def _call_with_fallback(model, messages, tools=None, temperature=0.0, force_tool=True):

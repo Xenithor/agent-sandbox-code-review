@@ -4,6 +4,7 @@ from langgraph.graph import END, START, StateGraph
 
 from src.models import ROLE_MODEL, _call_with_fallback, structured
 from src.prompts import render
+from src.retrieval import format_rules, retrieve
 from src.schemas import (
     Decision,
     ReviewOutput,
@@ -12,6 +13,7 @@ from src.schemas import (
     VerifyOutput,
 )
 from src.tools import TOOL_SCHEMAS, call_tool
+from src.tracing import traced
 
 MAX_ROUNDS = 2
 MAX_TOOL_CALLS = 6
@@ -61,9 +63,11 @@ def _run_tools(role, messages, budget):
     return messages, tool_results, calls
 
 
+@traced("reviewer")
 def reviewer(state: ReviewState) -> dict:
     path = state["file_path"]
-    prompt = render("reviewer", path=path, code=state["code"])
+    rules = retrieve(state["code"], top_k=3)
+    prompt = render("reviewer", path=path, code=state["code"], rules=format_rules(rules))
     messages = [{"role": "user", "content": prompt}]
 
     messages, tool_results, calls = _run_tools("reviewer", messages, MAX_TOOL_CALLS)
@@ -78,6 +82,7 @@ def reviewer(state: ReviewState) -> dict:
     }
 
 
+@traced("verifier")
 def verifier(state: ReviewState) -> dict:
     review = state["review"]
     if not review or not review.issues:
@@ -110,6 +115,7 @@ def verifier(state: ReviewState) -> dict:
     }
 
 
+@traced("summarizer")
 def summarizer(state: ReviewState) -> dict:
     review, verify = state["review"], state["verify"]
     confirmed = []

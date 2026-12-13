@@ -9,7 +9,8 @@ from src.prompts import active_versions
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 BASELINE_FILE = BASE_DIR / "eval" / "baselines.jsonl"
-METRICS = ("recall", "strict_recall", "precision", "trap_rate")
+METRICS = ("recall", "strict_recall", "precision", "trap_rate",
+           "tool_coverage", "agent_only_recall", "system_recall")
 
 
 def review_file(path):
@@ -79,6 +80,11 @@ def record_baseline(summary):
         "reported": summary["reported"],
         "false_positives": summary["false_positives"],
         "trap_hits": summary["trap_hits"],
+        "tool_total": summary["tool_total"],
+        "agent_only_hit": summary["agent_only_hit"],
+        "agent_only_total": summary["agent_only_total"],
+        "system_hit": summary["system_hit"],
+        "group_total": summary["group_total"],
     }
 
     last = None
@@ -95,22 +101,31 @@ def record_baseline(summary):
     if last:
         print(f"   对比上一版（{last['time']}，{last['prompts']}）：")
         for key in METRICS:
+            if key not in last:
+                print(f"   {key:18} {'（旧基线无此项）':>10} → {record[key]:>7.1%}")
+                continue
             delta = record[key] - last[key]
             arrow = "↑" if delta > 0 else "↓" if delta < 0 else "="
-            print(f"   {key:14} {last[key]:>7.1%} → {record[key]:>7.1%}  {arrow} {abs(delta):.1%}")
+            print(f"   {key:18} {last[key]:>7.1%} → {record[key]:>7.1%}  {arrow} {abs(delta):.1%}")
+        if "tool_total" not in last:
+            print("   注意：上一版是旧口径（工具覆盖算 Agent 漏报），数字不可直接对比")
     else:
         print("   首次记录，无对比")
 
 
 def cmd_eval(case_ids):
     sys.path.insert(0, str(BASE_DIR))
-    from eval.run_eval import evaluate, report
+    from eval.run_eval import evaluate, report, tool_findings
 
     def review_fn(case):
         result = review_file(case["file"])
         return result["report"].issues if result["report"] else []
 
-    results = evaluate(review_fn, case_ids or None)
+    results = evaluate(
+        review_fn,
+        case_ids or None,
+        tool_fn=lambda c: tool_findings(c["file"]),
+    )
     summary = report(results)
     record_baseline(summary)
     return 0

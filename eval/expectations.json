@@ -157,6 +157,70 @@
           "desc": "find_users_by_role 使用参数化查询，是正确写法，不应被报为注入"
         }
       ]
+    },
+    {
+      "id": "case_06",
+      "file": "eval/cases/case_06.py",
+      "title": "金额精度截断与折扣叠加",
+      "difficulty": "medium",
+      "expected": [
+        {
+          "line": 11,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "cents_truncation",
+          "desc": "int(float(amount_text) * 100) 用 int() 向下截断，float('19.99')*100=1998.9999 得 1998 而非 1999，每笔少收 1 分"
+        },
+        {
+          "line": 21,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "discount_stack",
+          "desc": "文档承诺「不能叠加，取更有利的一个」，实现却把两个折扣相乘：1000*0.9*0.8=720，而正确值应为 min(900,800)=800"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 16,
+          "desc": "to_cents_strict 用 round() 四舍五入，是正确实现，不应被报为精度问题"
+        },
+        {
+          "line": 28,
+          "desc": "is_vip 免手续费的分支逻辑正确，不应被报为缺陷"
+        }
+      ]
+    },
+    {
+      "id": "case_07",
+      "file": "eval/cases/case_07.py",
+      "title": "批量扣款未回滚与校验时机",
+      "difficulty": "medium",
+      "expected": [
+        {
+          "line": 35,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "no_rollback",
+          "desc": "文档承诺「任一笔失败则整体不生效」，但 snapshot 拍了从未使用；实测第二笔抛错后余额已是 2000 而非 5000，第一笔已生效"
+        },
+        {
+          "line": 27,
+          "type": "logic_error",
+          "severity": "medium",
+          "group": "check_after_mutate",
+          "desc": "余额为负的校验发生在 account['balance'] -= amount 之后，状态已被修改；且 available 检查通过时该分支不可达，是失效的防御"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 16,
+          "desc": "amount > DAILY_LIMIT 的限额判断正确，ruff SIM103 只是风格建议而非缺陷"
+        },
+        {
+          "line": 13,
+          "desc": "balance < amount 的余额判断正确，不应被报为缺陷"
+        }
+      ]
     }
   ]
 }

@@ -4,7 +4,7 @@ from string import Template
 PROMPT_DIR = Path(__file__).resolve().parent
 
 ACTIVE = {
-    "reviewer": "v3",
+    "reviewer": "v4",
     "verifier": "v1",
     "summarizer": "v1",
 }
