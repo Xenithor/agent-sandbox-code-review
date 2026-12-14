@@ -7,6 +7,7 @@ ACTIVE = {
     "reviewer": "v4",
     "verifier": "v1",
     "summarizer": "v1",
+    "judge": "v1",
 }
 
 

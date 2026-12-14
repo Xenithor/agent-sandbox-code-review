@@ -48,6 +48,15 @@ class ReviewReport(BaseModel):
     notes: str = Field(default="", description="补充说明，如工具已覆盖的问题")
 
 
+class JudgeOutput(BaseModel):
+    missed_lines: list[int] = Field(description="人工标注的缺陷中，报告未覆盖的行号")
+    unsupported_lines: list[int] = Field(
+        description="报告中没有代码依据、或把正确实现报成缺陷的行号"
+    )
+    not_actionable_lines: list[int] = Field(description="报告中建议无法照着改的行号")
+    reason: str = Field(description="判断依据")
+
+
 class ReviewState(TypedDict):
     file_path: str
     code: str
