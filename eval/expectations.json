@@ -1,5 +1,6 @@
 {
   "version": "1.0",
+  "rules_note": "rules 列出该用例期望缺陷对应的规范条目（违规示例与期望缺陷是同一模式），只用于评测检索层，不参与审查评分",
   "match": {
     "line_tolerance": 3,
     "type_strict": false
@@ -10,6 +11,7 @@
       "file": "eval/cases/case_01.py",
       "title": "未校验返回值",
       "difficulty": "easy",
+      "rules": ["EH-04"],
       "expected": [
         {
           "line": 12,
@@ -38,6 +40,7 @@
       "file": "eval/cases/case_02.py",
       "title": "循环边界越界与除零",
       "difficulty": "easy",
+      "rules": ["EH-04"],
       "expected": [
         {
           "line": 13,
@@ -72,6 +75,7 @@
       "file": "eval/cases/case_03.py",
       "title": "资源泄漏与异常吞没",
       "difficulty": "medium",
+      "rules": ["EH-01", "EH-02"],
       "expected": [
         {
           "line": 22,
@@ -102,6 +106,7 @@
       "file": "eval/cases/case_04.py",
       "title": "并发竞态",
       "difficulty": "hard",
+      "rules": ["CC-01", "CC-02"],
       "expected": [
         {
           "line": 20,
@@ -137,6 +142,7 @@
       "file": "eval/cases/case_05.py",
       "title": "SQL 注入",
       "difficulty": "hard",
+      "rules": ["DB-02"],
       "expected": [
         {
           "line": 10,
@@ -163,6 +169,7 @@
       "file": "eval/cases/case_06.py",
       "title": "金额精度截断与折扣叠加",
       "difficulty": "medium",
+      "rules": ["AM-01", "AM-02", "AM-03"],
       "expected": [
         {
           "line": 11,
@@ -195,6 +202,7 @@
       "file": "eval/cases/case_07.py",
       "title": "批量扣款未回滚与校验时机",
       "difficulty": "medium",
+      "rules": ["AM-04", "AM-05"],
       "expected": [
         {
           "line": 35,

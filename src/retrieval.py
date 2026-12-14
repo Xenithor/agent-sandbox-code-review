@@ -2,7 +2,7 @@
 import math
 import os
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import litellm
@@ -13,7 +13,7 @@ DOCS_DIR = BASE_DIR / "docs" / "规范文档"
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "qwen3.7-text-embedding-flash")
 
 RRF_K = 60
-VECTOR_TOP_K = 5
+VECTOR_TOP_K = 8
 BM25_TOP_K = 5
 BM25_K1 = 1.5
 BM25_B = 0.75
@@ -44,6 +44,36 @@ def _chunks():
 
     _cache["chunks"] = chunks
     return chunks
+
+
+_VIOLATION_RE = re.compile(r"\*\*违规\*\*：\s*```python\n(.*?)```", re.DOTALL)
+
+
+def _violation_code(chunk):
+    """取规则「违规」示例里的代码——文档中唯一与被审代码同语言的部分。"""
+    m = _VIOLATION_RE.search(chunk["body"])
+    return m.group(1) if m else ""
+
+
+def _code_idf():
+    """违规示例代码的词 IDF：conn / amount 这类通用标识符权重低，稀有模式权重高。
+
+    文档里没出现过的词（df=0）按平滑公式取最大权重，计入 Jaccard 的并集，
+    使查询越长、越不相关时相似度越低。
+    """
+    if "code_idf" not in _cache:
+        sets = [set(_tokenize(_violation_code(c))) for c in _chunks()]
+        df = Counter()
+        for s in sets:
+            df.update(s)
+        n = len(sets)
+        unseen = math.log(1 + (n + 0.5) / 0.5)
+        table = defaultdict(lambda: unseen)
+        table.update({
+            t: math.log(1 + (n - c + 0.5) / (c + 0.5)) for t, c in df.items()
+        })
+        _cache["code_idf"] = table
+    return _cache["code_idf"]
 
 
 def _tokenize(text):
@@ -138,10 +168,11 @@ def _rrf(rank_lists):
     return fused
 
 
-def retrieve(query, top_k=3, use_vector=True, verbose=False):
+def retrieve(query, top_k=3, use_vector=True, verbose=False, rerank=True):
     """返回与 query 最相关的规范条目。
 
-    use_vector=False 时退化为纯 BM25，用于「有检索 vs 无检索」对照实验。
+    use_vector=False 时退化为纯 BM25，rerank=False 时只按 RRF 融合分排序，
+    两者都用于对照实验。
     """
     chunks = _chunks()
     if not chunks:
@@ -153,14 +184,19 @@ def retrieve(query, top_k=3, use_vector=True, verbose=False):
 
     fused = _rrf(lists)
 
-    # 重排：RRF 分数为主，标题命中查询词者加权
+    # 重排：违规示例与被审代码的 IDF Jaccard 相似度为主，RRF 融合分作候选集与平局依据
     q_terms = set(_tokenize(query))
+    idf = _code_idf()
 
-    def rerank(idx):
-        title_terms = set(_tokenize(chunks[idx]["title"]))
-        return fused[idx] + 0.02 * len(q_terms & title_terms)
+    def score(idx):
+        if not rerank:
+            return fused[idx]
+        code_terms = set(_tokenize(_violation_code(chunks[idx])))
+        hit = q_terms & code_terms
+        union = sum(idf[t] for t in (q_terms | code_terms)) or 1.0
+        return fused[idx] + 0.02 * sum(idf[t] for t in hit) / union
 
-    order = sorted(fused, key=rerank, reverse=True)[:top_k]
+    order = sorted(fused, key=score, reverse=True)[:top_k]
 
     if verbose:
         print(f"  [检索] BM25 召回 {lists[0]}"
