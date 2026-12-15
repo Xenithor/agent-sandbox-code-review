@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>eval-console</title>
+<style>
+  :root{
+    --bg:#0b0d12; --bg2:#0f1218; --panel:#141821; --panel2:#181d28;
+    --line:#232a37; --line2:#2d3646;
+    --text:#e8ecf3; --muted:#8a94a8; --faint:#5c667a;
+    --accent:#6ea8fe; --accent2:#8b5cf6;
+    --ok:#3fb950; --bad:#f85149; --warn:#d29922; --info:#58a6ff;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#151b2b 0%,var(--bg) 55%);
+       color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
+       -webkit-font-smoothing:antialiased}
+  header{display:flex;align-items:center;gap:14px;padding:0 18px;height:56px;
+         border-bottom:1px solid var(--line);background:rgba(20,24,33,.85);
+         backdrop-filter:blur(12px);position:sticky;top:0;z-index:20}
+  .brand{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.2px}
+  .dot{width:9px;height:9px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));
+       box-shadow:0 0 12px rgba(110,168,254,.7)}
+  .brand small{color:var(--faint);font-weight:400;font-size:11.5px;letter-spacing:.4px}
+  main{max-width:1200px;margin:0 auto;padding:6px 22px 60px}
+  h2{font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:var(--faint);
+     margin:26px 0 10px;font-weight:600}
+  .cards{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+  .card .k{font-size:11px;color:var(--muted)}
+  .card .v{font:600 20px/1.3 var(--mono);margin-top:2px}
+  .card .v small{font-size:11px;color:var(--faint);font-weight:400;margin-left:5px}
+  .chart{width:100%;height:220px;display:block;background:var(--panel);
+         border:1px solid var(--line);border-radius:10px}
+  .legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
+  .legend i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+  table{width:100%;border-collapse:collapse;font-size:12px;background:var(--panel);
+        border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:right;font-family:var(--mono)}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--muted);font-weight:500;font-size:11px}
+  tr:last-child td{border-bottom:none}
+  .bad{color:var(--bad)} .ok{color:var(--ok)}
+  .case{border:1px solid var(--line);border-radius:10px;background:var(--panel);margin-bottom:10px}
+  .case .top{display:flex;gap:10px;align-items:center;padding:10px 12px;
+             border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .case .top b{font-family:var(--mono);font-size:12.5px}
+  .meta{color:var(--faint);font-size:11.5px;font-family:var(--mono)}
+  .tag{font:10.5px var(--mono);padding:0 6px;border-radius:4px;line-height:17px}
+  .tag.err{background:rgba(248,81,73,.14);color:var(--bad)}
+  .tag.ok{background:rgba(63,185,80,.12);color:var(--ok)}
+  .tag.warn{background:rgba(210,153,34,.12);color:var(--warn)}
+  .case .body{padding:10px 12px;display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+  .col h3{font-size:11px;color:var(--faint);margin:0 0 6px;font-weight:600}
+  .col div{font:12px/1.75 var(--mono);color:#c3cddd}
+  .col .none{color:var(--faint)}
+  .ruff{padding:0 12px 10px;font:11.5px var(--mono);color:var(--faint)}
+  .empty{color:var(--faint);text-align:center;padding:60px 20px;font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot"></span>eval-console <small>代码审查评测 · 只读</small></div>
+</header>
+<main>
+  <h2>当前指标（每个用例最近一次审查）</h2>
+  <div class="cards" id="cards"></div>
+
+  <h2>基线趋势（<span id="runs">0</span> 次运行）</h2>
+  <svg class="chart" id="chart" viewBox="0 0 1000 220" preserveAspectRatio="none"></svg>
+  <div class="legend">
+    <span><i style="background:#6ea8fe"></i>Agent 召回</span>
+    <span><i style="background:#3fb950"></i>精确率</span>
+    <span><i style="background:#f85149"></i>误报率</span>
+    <span><i style="background:#5c667a"></i>虚线：召回 70% / 误报 30% 验收线</span>
+  </div>
+
+  <h2>基线记录</h2>
+  <div id="base"></div>
+
+  <h2>逐用例明细</h2>
+  <div id="cases"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const pct = (v) => (v == null ? "-" : (v * 100).toFixed(1) + "%");
+const fpRate = (b) => (b.reported ? (b.false_positives + b.trap_hits) / b.reported : null);
+const when = (t) => (t ? new Date(t * 1000).toLocaleString("zh-CN", {hour12: false}) : "-");
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  return r.json();
+}
+
+function card(k, v, cls, note) {
+  return `<div class="card"><div class="k">${k}</div><div class="v ${cls || ""}">${v}<small>${note || ""}</small></div></div>`;
+}
+
+function renderCards(s, accept) {
+  if (!s || !s.cases) {
+    $("cards").innerHTML = '<div class="empty">事件库里还没有评测记录</div>';
+    return;
+  }
+  const fp = fpRate(s);
+  $("cards").innerHTML = [
+    card("Agent 召回", pct(s.recall), s.recall < accept.recall ? "bad" : "ok", `${s.group_hit}/${s.group_total}`),
+    card("严格召回", pct(s.strict_recall), "", `${s.group_strict}/${s.group_total}`),
+    card("精确率", pct(s.precision), "", `${s.located}/${s.reported}`),
+    card("误报率", pct(fp), fp > accept.false_positive ? "bad" : "ok", `${s.false_positives + s.trap_hits}/${s.reported}`),
+    card("Agent 独立召回", pct(s.agent_only_recall), "", `${s.agent_only_hit}/${s.agent_only_total}`),
+    card("系统总召回", pct(s.system_recall), "ok", `${s.system_hit}/${s.group_total}`),
+  ].join("");
+}
+
+function renderChart(baselines, accept) {
+  const W = 1000, H = 220, pad = 16;
+  const x = (i) => (baselines.length < 2 ? W / 2 : pad + (i * (W - 2 * pad)) / (baselines.length - 1));
+  const y = (v) => H - pad - v * (H - 2 * pad);
+  const series = (pick, color) =>
+    `<polyline fill="none" stroke="${color}" stroke-width="2" points="${
+      baselines.map((b, i) => `${x(i).toFixed(1)},${y(pick(b) || 0).toFixed(1)}`).join(" ")}"/>`;
+  const line = (v) =>
+    `<line x1="${pad}" x2="${W - pad}" y1="${y(v)}" y2="${y(v)}" stroke="#5c667a" stroke-width="1" stroke-dasharray="6 6"/>`;
+  $("chart").innerHTML =
+    line(accept.recall) + line(accept.false_positive) +
+    series((b) => b.recall, "#6ea8fe") +
+    series((b) => b.precision, "#3fb950") +
+    series((b) => fpRate(b), "#f85149");
+}
+
+function renderBase(baselines) {
+  if (!baselines.length) {
+    $("base").innerHTML = '<div class="empty">baselines.jsonl 为空</div>';
+    return;
+  }
+  const rows = baselines.slice().reverse().map((b) => {
+    const fp = fpRate(b);
+    return `<tr>
+      <td>${esc(b.time)}</td><td>${esc((b.prompts || {}).reviewer || "-")}</td>
+      <td class="${b.recall < 0.7 ? "bad" : ""}">${pct(b.recall)}</td>
+      <td>${pct(b.strict_recall)}</td>
+      <td>${pct(b.precision)}</td>
+      <td class="${fp > 0.3 ? "bad" : ""}">${pct(fp)}</td>
+      <td>${pct(b.tool_coverage)}</td>
+      <td>${pct(b.agent_only_recall)}</td>
+      <td>${pct(b.system_recall)}</td>
+    </tr>`;
+  }).join("");
+  $("base").innerHTML = `<table><thead><tr>
+    <th>时间</th><th>reviewer</th><th>召回</th><th>严格</th><th>精确率</th>
+    <th>误报率</th><th>工具覆盖</th><th>Agent 独立</th><th>系统总召回</th>
+  </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+function items(list, fmt) {
+  return list.length ? list.map(fmt).join("") : '<div class="none">无</div>';
+}
+
+function renderCases(cases) {
+  if (!cases.length) {
+    $("cases").innerHTML = '<div class="empty">没有用例</div>';
+    return;
+  }
+  $("cases").innerHTML = cases.map((c) => {
+    if (!c.session_id) {
+      return `<div class="case"><div class="top"><b>${esc(c.id)}</b>${esc(c.title)}
+        <span class="tag warn">无记录</span></div></div>`;
+    }
+    const col = (title, html) => `<div class="col"><h3>${title}</h3>${html}</div>`;
+    return `<div class="case">
+      <div class="top">
+        <b>${esc(c.id)}</b>${esc(c.title)}
+        <span class="tag ${c.group_hit === c.group_total ? "ok" : "err"}">缺陷 ${c.group_hit}/${c.group_total}</span>
+        <span class="tag ${c.type_mismatch.length ? "warn" : "ok"}">类型错 ${c.type_mismatch.length}</span>
+        ${c.clipped ? '<span class="tag warn">报告被截断</span>' : ""}
+        <span class="meta">${esc(c.difficulty)} · ${esc(c.session_id)} · ${when(c.time)} ·
+          ${esc(c.models.join("+") || "-")} · 工具 ${c.tool_calls} · 轮次 ${c.rounds}</span>
+      </div>
+      <div class="body">
+        ${col("命中", items(c.hits, (i) => `<div>L${i.line} ${esc(i.type)}</div>`))}
+        ${col("类型错", items(c.type_mismatch, (i) => `<div>L${i.line} ${esc(i.actual)}<span class="meta">（期望 ${esc(i.expected)}）</span></div>`))}
+        ${col("漏报", items(c.missed, (i) => `<div>L${i.line} ${esc(i.type)}${i.tool_covered ? '<span class="meta">（ruff 已报）</span>' : ""}</div>`))}
+        ${col("误报", items(c.false_positives, (i) => `<div>L${i.line} ${esc(i.type)}</div>`))}
+        ${col("踩陷阱", items(c.trap_hits, (i) => `<div>L${i.line} ${esc(i.type)}</div>`))}
+      </div>
+      <div class="ruff">ruff：${c.tool_findings.map((t) => `L${t.line} ${esc(t.code)}`).join(" · ") || "无"}</div>
+    </div>`;
+  }).join("");
+}
+
+(async function init() {
+  const overview = await getJSON("/api/overview");
+  const detail = await getJSON("/api/cases");
+  $("runs").textContent = overview.baselines.length;
+  renderCards(detail.summary, overview.accept);
+  renderChart(overview.baselines, overview.accept);
+  renderBase(overview.baselines);
+  renderCases(detail.cases);
+})();
+</script>
+</body>
+</html>
