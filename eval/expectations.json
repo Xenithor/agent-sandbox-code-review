@@ -1,6 +1,7 @@
 {
   "version": "1.0",
   "rules_note": "rules 列出该用例期望缺陷对应的规范条目（违规示例与期望缺陷是同一模式），只用于评测检索层，不参与审查评分",
+  "acceptable_note": "acceptable 列出标注外经人工核实为真实问题的上报：不计误报、不计踩陷阱、不进召回分母，单独统计",
   "match": {
     "line_tolerance": 3,
     "type_strict": false
@@ -99,6 +100,16 @@
           "line": 16,
           "desc": "put() 使用参数化查询，写法正确"
         }
+      ],
+      "acceptable": [
+        {
+          "line": 6,
+          "desc": "Cache.__init__ 建立连接但类内无 close / __enter__ / __exit__，连接句柄无释放路径（EH-02）"
+        },
+        {
+          "line": 16,
+          "desc": "INSERT 未显式列出列名，依赖建表列顺序；同一 key 重复 put 产生多行而 get() 用 fetchone()（DB-04）"
+        }
       ]
     },
     {
@@ -135,6 +146,12 @@
           "line": 10,
           "desc": "Counter.increment 使用 with self.lock 保护，是正确实现，不应被报为竞态"
         }
+      ],
+      "acceptable": [
+        {
+          "line": 29,
+          "desc": "run_parallel 声明 workers 形参却从未使用，线程数恒为 len(values)，并发度不受签名控制"
+        }
       ]
     },
     {
@@ -161,6 +178,20 @@
         {
           "line": 15,
           "desc": "find_users_by_role 使用参数化查询，是正确写法，不应被报为注入"
+        }
+      ],
+      "acceptable": [
+        {
+          "line": 6,
+          "desc": "init_db 在库函数内部 conn.commit()，事务边界由调用方控制的规则被破坏（DB-01）"
+        },
+        {
+          "line": 20,
+          "desc": "delete_user 在库函数内部 conn.commit()，与 init_db 同属 DB-01 违规"
+        },
+        {
+          "line": 15,
+          "desc": "find_user 返回 (id, name, role)，find_users_by_role 只返回 (id, name)，同表查询投影列不一致（DB-03）"
         }
       ]
     },
@@ -227,6 +258,12 @@
         {
           "line": 13,
           "desc": "balance < amount 的余额判断正确，不应被报为缺陷"
+        }
+      ],
+      "acceptable": [
+        {
+          "line": 24,
+          "desc": "withdraw 只校验可用余额，can_withdraw 全文件无调用点，MIN_WITHDRAW 与 DAILY_LIMIT 在扣款路径上未生效"
         }
       ]
     }

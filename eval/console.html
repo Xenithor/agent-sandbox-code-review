@@ -87,7 +87,10 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const pct = (v) => (v == null ? "-" : (v * 100).toFixed(1) + "%");
-const fpRate = (b) => (b.reported ? (b.false_positives + b.trap_hits) / b.reported : null);
+const fpRate = (b) => {
+  const base = b.scored != null ? b.scored : b.reported;
+  return base ? (b.false_positives + b.trap_hits) / base : null;
+};
 const when = (t) => (t ? new Date(t * 1000).toLocaleString("zh-CN", {hour12: false}) : "-");
 
 async function getJSON(url) {
@@ -105,11 +108,12 @@ function renderCards(s, accept) {
     return;
   }
   const fp = fpRate(s);
+  const base = s.scored != null ? s.scored : s.reported;
   $("cards").innerHTML = [
     card("Agent 召回", pct(s.recall), s.recall < accept.recall ? "bad" : "ok", `${s.group_hit}/${s.group_total}`),
     card("严格召回", pct(s.strict_recall), "", `${s.group_strict}/${s.group_total}`),
-    card("精确率", pct(s.precision), "", `${s.located}/${s.reported}`),
-    card("误报率", pct(fp), fp > accept.false_positive ? "bad" : "ok", `${s.false_positives + s.trap_hits}/${s.reported}`),
+    card("精确率", pct(s.precision), "", `${s.located}/${s.scored}`),
+    card("误报率", pct(fp), fp > accept.false_positive ? "bad" : "ok", `${s.false_positives + s.trap_hits}/${base}`),
     card("Agent 独立召回", pct(s.agent_only_recall), "", `${s.agent_only_hit}/${s.agent_only_total}`),
     card("系统总召回", pct(s.system_recall), "ok", `${s.system_hit}/${s.group_total}`),
   ].join("");

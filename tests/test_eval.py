@@ -28,10 +28,26 @@ def test_type_mismatch_is_located_but_not_strict():
 
 
 def test_distractor_line_counts_as_trap():
-    reported = [Issue(line=15, type="sql_injection")]
-    result = match_case(case_by_id("case_05"), reported, 3)
+    reported = [Issue(line=10, type="sql_injection")]
+    result = match_case(case_by_id("case_03"), reported, 3)
     assert len(result.trap_hits) == 1
     assert not result.false_positives
+
+
+def test_acceptable_line_is_not_false_positive():
+    result = match_case(case_by_id("case_05"), [Issue(line=6, type="design_issue")], 3)
+    assert len(result.acceptable_hits) == 1
+    assert not result.false_positives
+    assert not result.trap_hits
+
+
+def test_acceptable_excluded_from_precision_denominator():
+    reported = [Issue(line=10, type="sql_injection"), Issue(line=6, type="design_issue")]
+    summary = summarize([match_case(case_by_id("case_05"), reported, 3)])
+    assert summary["reported"] == 2
+    assert summary["scored"] == 1
+    assert summary["acceptable"] == 1
+    assert summary["precision"] == 1.0
 
 
 def test_summarize_recall_and_precision():

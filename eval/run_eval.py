@@ -53,6 +53,7 @@ class CaseResult:
     missed_groups: list = field(default_factory=list)
     false_positives: list = field(default_factory=list)
     trap_hits: list = field(default_factory=list)
+    acceptable_hits: list = field(default_factory=list)
     tool_groups: set = field(default_factory=set)
     tool_findings: list = field(default_factory=list)
 
@@ -70,7 +71,13 @@ class CaseResult:
 
     @property
     def reported_count(self):
-        return len(self.hits) + len(self.type_mismatch) + len(self.false_positives) + len(self.trap_hits)
+        return (len(self.hits) + len(self.type_mismatch) + len(self.false_positives)
+                + len(self.trap_hits) + len(self.acceptable_hits))
+
+    @property
+    def scored_count(self):
+        """参与精确率与踩陷阱率计算的上报数：排除人工核实为真实问题的 acceptable。"""
+        return self.reported_count - len(self.acceptable_hits)
 
     @property
     def agent_only_total(self):
@@ -92,6 +99,7 @@ def load_cases():
 def match_case(case, reported, tolerance, tool=None):
     expected = case["expected"]
     distractors = case["distractors"]
+    acceptable = case.get("acceptable", [])
     used, hit_groups, strict_groups = set(), set(), set()
     result = CaseResult(case["id"], case["title"], case["difficulty"], expected=expected)
 
@@ -116,6 +124,10 @@ def match_case(case, reported, tolerance, tool=None):
                 result.hits.append((exp, issue))
             else:
                 result.type_mismatch.append((exp, issue))
+            continue
+
+        if any(abs(issue.line - a["line"]) <= tolerance for a in acceptable):
+            result.acceptable_hits.append(issue)
             continue
 
         if any(abs(issue.line - d["line"]) <= tolerance for d in distractors):
@@ -149,9 +161,11 @@ def summarize(results):
     group_hit = sum(r.group_hit for r in results)
     group_strict = sum(r.group_strict for r in results)
     reported = sum(r.reported_count for r in results)
+    scored = sum(r.scored_count for r in results)
     located = sum(len(r.hits) + len(r.type_mismatch) for r in results)
     fp = sum(len(r.false_positives) for r in results)
     trap = sum(len(r.trap_hits) for r in results)
+    acceptable = sum(len(r.acceptable_hits) for r in results)
     tool_total = sum(len(r.tool_groups) for r in results)
     agent_only_total = sum(r.agent_only_total for r in results)
     agent_only_hit = sum(r.agent_only_hit for r in results)
@@ -164,6 +178,8 @@ def summarize(results):
         "group_hit": group_hit,
         "group_strict": group_strict,
         "reported": reported,
+        "scored": scored,
+        "acceptable": acceptable,
         "located": located,
         "false_positives": fp,
         "trap_hits": trap,
@@ -173,8 +189,8 @@ def summarize(results):
         "system_hit": system_hit,
         "recall": group_hit / group_total if group_total else 0.0,
         "strict_recall": group_strict / group_total if group_total else 0.0,
-        "precision": located / reported if reported else 0.0,
-        "trap_rate": trap / reported if reported else 0.0,
+        "precision": located / scored if scored else 0.0,
+        "trap_rate": trap / scored if scored else 0.0,
         "tool_coverage": tool_total / group_total if group_total else 0.0,
         "agent_only_recall": agent_only_hit / agent_only_total if agent_only_total else 0.0,
         "system_recall": system_hit / group_total if group_total else 0.0,
@@ -186,7 +202,7 @@ def report(results):
         tool_note = f"   工具覆盖 {len(r.tool_groups)}" if r.tool_findings else ""
         print(f"\n── {r.case_id}  {r.difficulty:6} {r.title}{tool_note}")
         print(f"   缺陷 {r.group_hit}/{r.group_total}   答案 {len(r.hits) + len(r.type_mismatch)}/{len(r.expected)}   上报 {r.reported_count}")
-        for exp, issue in r.hits:
+        for exp, _ in r.hits:
             print(f"   [命中]   L{exp['line']:<3} {exp['type']:22} {group_of(exp)}")
         for exp, issue in r.type_mismatch:
             print(f"   [类型错] L{exp['line']:<3} 期望 {exp['type']} 实际 {issue.type}")
@@ -194,6 +210,8 @@ def report(results):
             covered = "（工具已覆盖，不算 Agent 漏报）" if g in r.tool_groups else ""
             for exp in r.groups[g]:
                 print(f"   [漏报]   L{exp['line']:<3} {exp['type']:22} {g}{covered}")
+        for issue in r.acceptable_hits:
+            print(f"   [合法]   L{issue.line:<3} {issue.type:22} 标注外核实为真实问题")
         for issue in r.false_positives:
             print(f"   [误报]   L{issue.line:<3} {issue.type}")
         for issue in r.trap_hits:
@@ -205,14 +223,14 @@ def report(results):
     print(f"{'-' * 60}")
     print(f"Agent 召回     {s['recall']:>6.1%}   缺陷命中 {s['group_hit']}/{s['group_total']}")
     print(f"Agent 严格召回 {s['strict_recall']:>6.1%}   类型也对 {s['group_strict']}/{s['group_total']}")
-    print(f"精确率         {s['precision']:>6.1%}   上报中命中 {s['located']}/{s['reported']}")
-    print(f"踩陷阱率       {s['trap_rate']:>6.1%}   误报正确实现 {s['trap_hits']}/{s['reported']}")
+    print(f"精确率         {s['precision']:>6.1%}   上报中命中 {s['located']}/{s['scored']}")
+    print(f"踩陷阱率       {s['trap_rate']:>6.1%}   误报正确实现 {s['trap_hits']}/{s['scored']}")
     print(f"{'-' * 60}")
     print(f"工具覆盖率     {s['tool_coverage']:>6.1%}   ruff 覆盖 {s['tool_total']}/{s['group_total']}")
     print(f"Agent 独立召回 {s['agent_only_recall']:>6.1%}   工具覆盖不到的命中 {s['agent_only_hit']}/{s['agent_only_total']}")
     print(f"系统总召回     {s['system_recall']:>6.1%}   Agent + 工具合计 {s['system_hit']}/{s['group_total']}")
     print(f"{'-' * 60}")
-    print(f"纯误报 {s['false_positives']}   踩陷阱 {s['trap_hits']}   Agent 漏报 {s['group_total'] - s['group_hit']}")
+    print(f"纯误报 {s['false_positives']}   踩陷阱 {s['trap_hits']}   合法额外 {s['acceptable']}   Agent 漏报 {s['group_total'] - s['group_hit']}")
     print(f"{'=' * 60}")
     return s
 

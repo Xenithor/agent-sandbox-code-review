@@ -44,7 +44,7 @@ cp .env.example .env        # 填 DEEPSEEK_API_KEY 和 DASHSCOPE_API_KEY
 
 - **事件**：`events.db` 记录 user_input / node / tool_call / tool_result / model_decision / error；节点事件含输入、输出、耗时和 token，单条负载超过 2KB 时被 agent_console 截断。
 - **在线指标**（`src/metrics.py`）：成功率、平均轮次、平均 token、平均成本、平均工具调用数、人工接管率。
-- **离线评测**（`eval/run_eval.py`）：7 个带已知缺陷的用例，三层口径——Agent 召回、工具覆盖率、Agent 独立召回、系统总召回。
+- **离线评测**（`eval/run_eval.py`）：7 个带已知缺陷的用例，三层口径——Agent 召回、工具覆盖率、Agent 独立召回、系统总召回。精确率与踩陷阱率的分母排除 `expectations.json` 里 `acceptable` 标注的条目（标注外经人工核实为真实问题的上报），这条口径自 2026-12-15 起生效，此前的基线记录仍是旧口径。
 - **检索层评测**（`eval/eval_retrieval.py`）：按 `expectations.json` 里每个用例的 `rules` 算 hit@1 / hit@3 / 规则覆盖。
 - **LLM-as-judge**（`eval/judge.py`）：独立模型判断漏报、无依据上报、建议是否可执行，再与人工标注对照。
 

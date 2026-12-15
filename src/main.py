@@ -84,6 +84,8 @@ def record_baseline(summary):
         "cases": summary["cases"],
         **{k: round(summary[k], 4) for k in METRICS},
         "reported": summary["reported"],
+        "scored": summary["scored"],
+        "acceptable": summary["acceptable"],
         "false_positives": summary["false_positives"],
         "trap_hits": summary["trap_hits"],
         "tool_total": summary["tool_total"],
