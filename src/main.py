@@ -6,6 +6,7 @@ from pathlib import Path
 
 from src.nodes import graph
 from src.prompts import active_versions
+from src.tracing import session
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 BASELINE_FILE = BASE_DIR / "eval" / "baselines.jsonl"
@@ -13,19 +14,24 @@ METRICS = ("recall", "strict_recall", "precision", "trap_rate",
            "tool_coverage", "agent_only_recall", "system_recall")
 
 
-def review_file(path):
+def review_file(path, session_id=""):
     target = (BASE_DIR / path).resolve()
     code = target.read_text(encoding="utf-8")
-    return graph.invoke({
-        "file_path": path,
-        "code": code,
-        "tool_results": [],
-        "review": None,
-        "verify": None,
-        "report": None,
-        "attempts": 0,
-        "tool_calls": 0,
-    })
+    with session(session_id) as tr:
+        tr.user_input(path)
+        result = graph.invoke({
+            "file_path": path,
+            "code": code,
+            "tool_results": [],
+            "review": None,
+            "verify": None,
+            "report": None,
+            "attempts": 0,
+            "tool_calls": 0,
+        })
+        if result["report"]:
+            tr.model_decision(result["report"].summary, name="report")
+        return result
 
 
 def print_result(result):

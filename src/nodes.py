@@ -2,8 +2,8 @@ import json
 
 from langgraph.graph import END, START, StateGraph
 
+from src.context import build_messages, clip_code, final_messages
 from src.models import ROLE_MODEL, _call_with_fallback, structured
-from src.prompts import render
 from src.retrieval import format_rules, retrieve
 from src.schemas import (
     Decision,
@@ -13,7 +13,7 @@ from src.schemas import (
     VerifyOutput,
 )
 from src.tools import TOOL_SCHEMAS, call_tool
-from src.tracing import traced
+from src.tracing import tool_span, traced
 
 MAX_ROUNDS = 2
 MAX_TOOL_CALLS = 6
@@ -51,7 +51,9 @@ def _run_tools(role, messages, budget):
                 args = json.loads(tool_call.function.arguments)
             except json.JSONDecodeError:
                 args = {}
-            result = call_tool(name, args)
+            with tool_span(name, args) as slot:
+                slot["result"] = call_tool(name, args)
+            result = slot["result"]
             calls += 1
             tool_results.append(f"[{name}] {json.dumps(args, ensure_ascii=False)}\n{result}")
             messages = messages + [{
@@ -63,16 +65,35 @@ def _run_tools(role, messages, budget):
     return messages, tool_results, calls
 
 
+def _rejected_notes(state):
+    review, verify = state.get("review"), state.get("verify")
+    if not review or not verify:
+        return ""
+    return "\n".join(
+        f"- 第 {review.issues[d.index].line} 行：{d.reason}"
+        for d in verify.decisions
+        if d.verdict == "rejected" and d.index < len(review.issues)
+    )
+
+
 @traced("reviewer")
 def reviewer(state: ReviewState) -> dict:
     path = state["file_path"]
     rules = retrieve(state["code"], top_k=3)
-    prompt = render("reviewer", path=path, code=state["code"], rules=format_rules(rules))
-    messages = [{"role": "user", "content": prompt}]
+    messages = build_messages(
+        "reviewer",
+        scene="retry" if state.get("attempts", 0) else "first",
+        path=path,
+        code=clip_code(state["code"], rules),
+        rules=format_rules(rules),
+        rejected=_rejected_notes(state),
+    )
 
-    messages, tool_results, calls = _run_tools("reviewer", messages, MAX_TOOL_CALLS)
+    _, tool_results, calls = _run_tools("reviewer", messages, MAX_TOOL_CALLS)
 
-    output, _ = structured("reviewer", messages, ReviewOutput)
+    output, _ = structured(
+        "reviewer", final_messages(messages, tool_results), ReviewOutput
+    )
 
     return {
         "review": output,
@@ -94,12 +115,18 @@ def verifier(state: ReviewState) -> dict:
         f"    证据：{issue.evidence}"
         for i, issue in enumerate(review.issues)
     )
-    prompt = render("verifier", path=state["file_path"], count=len(review.issues), issues=issues_text)
-    messages = [{"role": "user", "content": prompt}]
+    messages = build_messages(
+        "verifier",
+        path=state["file_path"],
+        count=len(review.issues),
+        issues=issues_text,
+    )
 
-    messages, tool_results, calls = _run_tools("verifier", messages, MAX_TOOL_CALLS)
+    _, tool_results, calls = _run_tools("verifier", messages, MAX_TOOL_CALLS)
 
-    output, _ = structured("verifier", messages, VerifyOutput)
+    output, _ = structured(
+        "verifier", final_messages(messages, tool_results), VerifyOutput
+    )
 
     valid = {d.index for d in output.decisions}
     for i in range(len(review.issues)):
@@ -146,8 +173,8 @@ def summarizer(state: ReviewState) -> dict:
             f"第 {issue.line} 行（{reason}）" for issue, reason in rejected
         )
 
-    prompt = render("summarizer", path=state["file_path"], issues=issues_text)
-    output, _ = structured("summarizer", [{"role": "user", "content": prompt}], ReviewReport)
+    messages = build_messages("summarizer", path=state["file_path"], issues=issues_text)
+    output, _ = structured("summarizer", messages, ReviewReport)
     output.notes = notes
 
     return {"report": output}

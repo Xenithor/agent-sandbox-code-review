@@ -4,10 +4,15 @@ from string import Template
 PROMPT_DIR = Path(__file__).resolve().parent
 
 ACTIVE = {
+    "system": "v1",
     "reviewer": "v4",
     "verifier": "v1",
     "summarizer": "v1",
     "judge": "v1",
+}
+
+SCENES = {
+    "reviewer": {"first": "v1", "retry": "v1"},
 }
 
 
@@ -28,4 +33,6 @@ def versions(role):
 
 
 def active_versions():
-    return dict(ACTIVE)
+    scenes = {f"{role}_scene_{name}": v
+              for role, names in SCENES.items() for name, v in names.items()}
+    return {**ACTIVE, **scenes}

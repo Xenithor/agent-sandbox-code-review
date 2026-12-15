@@ -140,7 +140,10 @@ def structured(role, messages, schema, max_retries=2):
             resp, used = _call_with_fallback(model, messages, tools if supports_tools else None, temperature)
             message = resp.choices[0].message
             if supports_tools and message.tool_calls:
-                raw = message.tool_calls[0].function.arguments
+                call = message.tool_calls[0]
+                if call.function.name != "emit":
+                    raise ValueError(f"模型返回了 {call.function.name} 而非 emit")
+                raw = call.function.arguments
             else:
                 raw = message.content
             return schema.model_validate(_parse_json(raw)), used

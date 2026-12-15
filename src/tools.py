@@ -5,6 +5,7 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 MAX_OUTPUT = 4000
+READ_MAX_LINES = 200
 SUBPROCESS_TIMEOUT = 30
 VENV_BIN = Path(sys.prefix) / "bin"
 
@@ -13,7 +14,7 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "read_file",
-            "description": "读取文件的指定行范围。用于查看代码细节。",
+            "description": "读取文件的指定行范围，单次最多 200 行。用于查看代码细节。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -83,13 +84,66 @@ def _truncate(text, label):
     return f"{kept}\n... [已截断，共 {total_lines} 行，仅保留前 {kept_lines} 行]"
 
 
+LINTER_LINE = re.compile(
+    r"^(?P<path>.+?):(?P<line>\d+):\d+: (?P<code>\w+) (?P<msg>.*)$"
+)
+MYPY_LINE = re.compile(
+    r"^(?P<path>.+?):(?P<line>\d+): error: (?P<msg>.*?)(?:  \[(?P<code>[\w-]+)\])?$"
+)
+GREP_KEEP = 30
+FOLD_LIMIT = 3
+
+
+def _fold_findings(text, pattern):
+    """按规则码折叠检查结果：每码最多列 FOLD_LIMIT 条，保留 文件:行号 作为出处。"""
+    groups, rest = {}, []
+    for line in text.splitlines():
+        m = pattern.match(line.strip())
+        if not m:
+            rest.append(line.strip())
+            continue
+        code = m.group("code") or "未标注"
+        name = Path(m.group("path")).name
+        where = f"{name}:{m.group('line')}"
+        groups.setdefault(code, []).append(f"{where} {m.group('msg').strip()}")
+
+    out = []
+    for code, items in groups.items():
+        more = ""
+        if len(items) > FOLD_LIMIT:
+            more = f"（另有 {len(items) - FOLD_LIMIT} 条）"
+        out.append(f"{code} ×{len(items)}：" + "；".join(items[:FOLD_LIMIT]) + more)
+    tail = " | ".join(r for r in rest if r)[:500]
+    if tail:
+        out.append(f"其他输出：{tail}")
+    return "\n".join(out) or text
+
+
+def _refine(name, text):
+    """工具返回提炼：折叠同类项、截短长行，保留出处。"""
+    if name == "run_linter":
+        return _fold_findings(text, LINTER_LINE)
+    if name == "run_typecheck":
+        return _fold_findings(text, MYPY_LINE)
+    if name == "grep":
+        lines = text.splitlines()
+        if not lines:
+            return text
+        hits = [h[:160] for h in lines[1:][:GREP_KEEP]]
+        if len(lines) - 1 > GREP_KEEP:
+            hits.append(f"（另有 {len(lines) - 1 - GREP_KEEP} 处已省略）")
+        return "\n".join([lines[0]] + hits)
+    return text
+
+
 def read_file(path, start, end):
     target = _resolve(path)
     lines = target.read_text(encoding="utf-8").splitlines()
     start = max(1, start)
-    end = min(len(lines), end)
+    end = min(len(lines), end, start + READ_MAX_LINES - 1)
     body = "\n".join(f"{i:>4}  {lines[i - 1]}" for i in range(start, end + 1))
-    return f"{path} 第 {start}-{end} 行（共 {len(lines)} 行）\n{body}"
+    head = f"{path} 第 {start}-{end} 行（共 {len(lines)} 行）"
+    return _truncate(f"{head}\n{body}", "read_file")
 
 
 def _run(cmd):
@@ -156,6 +210,6 @@ def call_tool(name, args):
     if name not in TOOL_FUNCS:
         return f"未知工具：{name}"
     try:
-        return TOOL_FUNCS[name](**args)
+        return _refine(name, TOOL_FUNCS[name](**args))
     except Exception as exc:
         return f"工具执行失败（{type(exc).__name__}: {exc}）"
