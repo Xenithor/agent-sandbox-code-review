@@ -10,6 +10,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 litellm.drop_params = True
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 USAGE: ContextVar = ContextVar("usage", default=None)
 
@@ -88,13 +89,32 @@ def _call(model, messages, tools=None, temperature=0.0, force_tool=True):
     return resp
 
 
+MODEL_RETRIES = 1
+
+
+def _call_with_retry(model, messages, tools, temperature, force_tool,
+                     retries=MODEL_RETRIES):
+    """同一模型先重试，SSL EOF 这类瞬时错误通常重试即可恢复。"""
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            return _call(model, messages, tools, temperature, force_tool)
+        except Exception as exc:
+            last = exc
+            if attempt < retries:
+                print(f"[重试 {attempt + 1}/{retries}] {model} "
+                      f"{type(exc).__name__}: {str(exc)[:80]}")
+    raise last
+
+
 def _call_with_fallback(model, messages, tools=None, temperature=0.0, force_tool=True):
     try:
-        return _call(model, messages, tools, temperature, force_tool), model
+        return _call_with_retry(model, messages, tools, temperature, force_tool), model
     except Exception as exc:
         if model == FALLBACK_MODEL:
             raise
-        print(f"[降级] {model} 失败（{type(exc).__name__}: {exc}）→ {FALLBACK_MODEL}")
+        print(f"[降级] {model} 连续 {MODEL_RETRIES + 1} 次失败"
+              f"（{type(exc).__name__}: {str(exc)[:80]}）→ {FALLBACK_MODEL}")
         return _call(FALLBACK_MODEL, messages, tools, temperature, force_tool), FALLBACK_MODEL
 
 
