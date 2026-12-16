@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 密钥（绝不提交）
+.env
+.env.*
+!*.env.example
+
+# IDE / 系统
+.DS_Store
+.vscode/
+.idea/
+
+# 测试产物
+.pytest_cache/
+.coverage

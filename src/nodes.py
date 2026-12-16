@@ -80,12 +80,16 @@ def _rejected_notes(state):
 def reviewer(state: ReviewState) -> dict:
     path = state["file_path"]
     rules = retrieve(state["code"], top_k=3)
+    rules_text = format_rules(rules)
+    doc = state.get("project_doc", "")
+    if doc:
+        rules_text = f"【项目说明】\n{doc}\n\n【相关规范】\n{rules_text}"
     messages = build_messages(
         "reviewer",
         scene="retry" if state.get("attempts", 0) else "first",
         path=path,
         code=clip_code(state["code"], rules),
-        rules=format_rules(rules),
+        rules=rules_text,
         rejected=_rejected_notes(state),
     )
 

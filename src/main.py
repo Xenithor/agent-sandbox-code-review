@@ -14,14 +14,30 @@ METRICS = ("recall", "strict_recall", "precision", "trap_rate",
            "tool_coverage", "agent_only_recall", "system_recall")
 
 
-def review_file(path, session_id=""):
-    target = (BASE_DIR / path).resolve()
-    code = target.read_text(encoding="utf-8")
+def assemble(files):
+    """把多个文件拼成带文件名标注的一段代码，供跨文件用例审查。"""
+    lines = []
+    for f in files:
+        lines.append(f"# ==== 文件: {f} ====")
+        lines.extend((BASE_DIR / f).read_text(encoding="utf-8").splitlines())
+        lines.append("")
+    return "\n".join(lines)
+
+
+def review_file(path, session_id="", project_doc=""):
+    files = path if isinstance(path, list) else [path]
+    if len(files) == 1:
+        code = (BASE_DIR / files[0]).read_text(encoding="utf-8")
+        label = files[0]
+    else:
+        code = assemble(files)
+        label = " + ".join(files)
     with session(session_id) as tr:
-        tr.user_input(path)
+        tr.user_input(label)
         result = graph.invoke({
-            "file_path": path,
+            "file_path": label,
             "code": code,
+            "project_doc": project_doc,
             "tool_results": [],
             "review": None,
             "verify": None,
@@ -139,6 +155,36 @@ def cmd_eval(case_ids):
     return 0
 
 
+def cmd_review_project(path, limit):
+    from src.project import review_project
+
+    out = review_project(path, limit)
+    print(f"\n{'=' * 60}")
+    print(f"项目：{out['root']}")
+    print(f"源文件 {len(out['files'])} 个   核心审查 {len(out['core'])} 个   项目说明 {out['doc_chars']} 字符")
+    print(f"审查范围：{', '.join(out['core'])}")
+    if out.get("skipped"):
+        print(f"超出单文件行数上限而跳过：{', '.join(out['skipped'])}")
+    print(f"{'=' * 60}")
+
+    for item in out["results"]:
+        if "error" in item:
+            print(f"\n── {item['file']}（{item['lines']} 行）  失败：{item['error']}")
+            continue
+        print(f"\n── {item['file']}（{item['lines']} 行）  "
+              f"轮次 {item['rounds']}  工具 {item['tool_calls']}")
+        print(f"   {item['summary']}")
+        for issue in item["issues"]:
+            print(f"   L{issue['line']:<4} {issue['type']:<22} [{issue['severity']}] "
+                  f"{issue['description'][:90]}")
+
+    total = sum(len(i.get("issues", [])) for i in out["results"])
+    print(f"\n{'=' * 60}")
+    print(f"核心文件确认问题合计 {total} 条")
+    print(f"{'=' * 60}")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="多智能体代码审查")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -149,9 +195,15 @@ def main():
     p_eval = sub.add_parser("eval", help="跑评测集")
     p_eval.add_argument("--cases", nargs="*", help="只跑指定用例，如 case_01 case_02")
 
+    p_proj = sub.add_parser("review-project", help="审查一个项目目录（项目说明 + 核心文件）")
+    p_proj.add_argument("path", help="项目目录，需位于项目根内")
+    p_proj.add_argument("--files", type=int, default=5, help="最多审查几个核心文件")
+
     args = parser.parse_args()
     if args.command == "review":
         return cmd_review(args.path)
+    if args.command == "review-project":
+        return cmd_review_project(args.path, args.files)
     return cmd_eval(args.cases)
 
 

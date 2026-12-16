@@ -60,6 +60,7 @@ class JudgeOutput(BaseModel):
 class ReviewState(TypedDict):
     file_path: str
     code: str
+    project_doc: str
     tool_results: list[str]
     review: ReviewOutput | None
     verify: VerifyOutput | None
