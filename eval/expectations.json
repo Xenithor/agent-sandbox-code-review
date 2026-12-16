@@ -266,6 +266,563 @@
           "desc": "withdraw 只校验可用余额，can_withdraw 全文件无调用点，MIN_WITHDRAW 与 DAILY_LIMIT 在扣款路径上未生效"
         }
       ]
+    },
+    {
+      "id": "case_08",
+      "file": "eval/cases/case_08.py",
+      "title": "注册流程事务边界下沉",
+      "difficulty": "medium",
+      "rules": ["DB-01", "EH-02"],
+      "expected": [
+        {
+          "line": 23,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "commit_in_repo",
+          "desc": "create_user 在库函数内部 commit，事务边界被下沉；register 无法把建号与发积分组合成一个原子操作"
+        },
+        {
+          "line": 32,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "commit_in_repo",
+          "desc": "add_points 同样在库函数内部 commit，第二步失败时用户已落库、积分未发放，中间状态对外可见"
+        },
+        {
+          "line": 39,
+          "type": "resource_leak",
+          "severity": "high",
+          "group": "conn_leak",
+          "desc": "connect() 取得的连接只在正常路径 close，create_user 或 add_points 抛异常时连接不释放"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 12,
+          "desc": "find_user 使用参数化查询，写法正确，不应被报为注入风险"
+        },
+        {
+          "line": 4,
+          "desc": "DB_PATH 是模块级常量，生产环境应改为配置注入，但不违反本次规范条目"
+        }
+      ]
+    },
+    {
+      "id": "case_09",
+      "file": "eval/cases/case_09.py",
+      "title": "同表查询投影列不一致",
+      "difficulty": "medium",
+      "rules": ["DB-03"],
+      "expected": [
+        {
+          "line": 18,
+          "type": "logic_error",
+          "severity": "medium",
+          "group": "projection_mismatch",
+          "desc": "list_products 只查 3 列，get_product 查 5 列，list_products_by_category 查 4 列，同一张表的查询接口返回字段集不一致"
+        },
+        {
+          "line": 25,
+          "type": "logic_error",
+          "severity": "medium",
+          "group": "projection_mismatch",
+          "desc": "按分类查询返回 4 列，与列表查询的 3 列不一致，调用方无法用同一套渲染逻辑处理两种结果"
+        },
+        {
+          "line": 31,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "arity_coupling",
+          "desc": "render_product 硬编码解包 5 列，一旦传入 list_products 的 3 元组即抛 ValueError（not enough values to unpack）"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 36,
+          "desc": "render_card 只取 3 个字段是列表页卡片的设计意图，与明细页 render_product 不同属正常分层"
+        }
+      ]
+    },
+    {
+      "id": "case_10",
+      "file": "eval/cases/case_10.py",
+      "title": "转账：非唯一条件更新与丢失更新",
+      "difficulty": "hard",
+      "rules": ["DB-04", "DB-01", "CC-01"],
+      "expected": [
+        {
+          "line": 19,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "nonunique_update",
+          "desc": "account_no 不是唯一约束列，UPDATE 可能命中多行；而 get_balance 用 fetchone 只读一行，读写口径不一致"
+        },
+        {
+          "line": 22,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "commit_in_repo",
+          "desc": "update_balance 内部 commit，transfer 的两笔更新各自独立提交，转出成功、转入失败时账目不平"
+        },
+        {
+          "line": 28,
+          "type": "race_condition",
+          "severity": "high",
+          "group": "lost_update",
+          "desc": "transfer 先各读一次余额再回写，读与写之间无事务无锁，并发转账互相覆盖（丢失更新）"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 11,
+          "desc": "get_balance 使用参数化查询，写法正确"
+        },
+        {
+          "line": 14,
+          "desc": "row[0] if row else 0 为账户不存在的情况给出默认值，是合理处理而非缺陷"
+        }
+      ]
+    },
+    {
+      "id": "case_11",
+      "file": "eval/cases/case_11.py",
+      "title": "持锁调用外部函数与检查后写入",
+      "difficulty": "hard",
+      "rules": ["CC-03", "CC-02"],
+      "expected": [
+        {
+          "line": 32,
+          "type": "race_condition",
+          "severity": "high",
+          "group": "lock_around_io",
+          "desc": "flush 持有 deduper._lock 时调用 send，而 send 内部第 22 行再次获取同一把非重入 Lock，必然死锁；持锁期间还包含 200ms 网络调用"
+        },
+        {
+          "line": 19,
+          "type": "race_condition",
+          "severity": "high",
+          "group": "check_then_act",
+          "desc": "send 先查 already_sent 再写 _recent，查与写分处两个临界区，并发下两个线程可同时通过去重判断而重复发送"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 14,
+          "desc": "already_sent 在锁内读取 _recent，是正确用法，不应被报为竞态"
+        },
+        {
+          "line": 15,
+          "desc": "_recent.get(key) 返回 None 后用 is not None 判断，键缺失场景处理正确"
+        }
+      ]
+    },
+    {
+      "id": "case_12",
+      "file": "eval/cases/case_12.py",
+      "title": "异常静默吞没与上下文丢失",
+      "difficulty": "medium",
+      "rules": ["EH-01", "EH-03"],
+      "expected": [
+        {
+          "line": 10,
+          "type": "exception_swallowing",
+          "severity": "high",
+          "group": "silent_default",
+          "desc": "配置缺失或格式错误时直接返回空 dict，调用方拿空配置继续运行，故障被推迟到更难定位的地方；path 与原始异常信息全部丢失"
+        },
+        {
+          "line": 20,
+          "type": "exception_swallowing",
+          "severity": "high",
+          "group": "silent_skip",
+          "desc": "单行解析失败直接 continue，坏数据被静默丢弃，无计数无日志无行号，最终订单数少于文件行数且无人知晓"
+        },
+        {
+          "line": 29,
+          "type": "exception_swallowing",
+          "severity": "medium",
+          "group": "print_not_raise",
+          "desc": "写盘失败只 print，既不抛异常也不返回失败状态，调用方会认为保存成功"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 15,
+          "desc": "open 显式指定 encoding='utf-8'，是正确写法，不应被报为编码问题"
+        }
+      ]
+    },
+    {
+      "id": "case_13",
+      "file": "eval/cases/case_13.py",
+      "title": "结算链路：折扣叠加、分段落库与失效校验",
+      "difficulty": "hard",
+      "rules": ["AM-01", "AM-03", "AM-04", "AM-05"],
+      "expected": [
+        {
+          "line": 5,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "discount_stack",
+          "desc": "effective_rate 把券折扣与会员折扣相乘，两个互斥优惠被叠加；应取更有利的一个，而不是连乘"
+        },
+        {
+          "line": 25,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "float_money",
+          "desc": "Cart.total 用 float 累加金额，逐项乘加会让浮点误差累积，与整数分或 Decimal 的要求冲突"
+        },
+        {
+          "line": 51,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "split_commit",
+          "desc": "save 在第一段 commit 之后才插入订单明细，明细写入失败时订单头已永久落库，留下无明细的孤儿订单"
+        },
+        {
+          "line": 94,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "check_ineffective",
+          "desc": "adjust 在 target < 0 时先写 0.0，随后又无条件写入 target，负数分支立刻被覆盖，校验形同虚设"
+        },
+        {
+          "line": 105,
+          "type": "logic_error",
+          "severity": "medium",
+          "group": "float_compare",
+          "desc": "对账用 != 直接比较 float 金额，同一笔钱经不同计算路径产生的尾差会被判为不一致，产生大量假告警"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 9,
+          "desc": "money 用 round 显式指定舍入，是正确写法，不应被报为精度问题"
+        },
+        {
+          "line": 44,
+          "desc": "commit 之后再取 last_insert_rowid 在 SQLite 中有效（该值属连接级），不构成缺陷"
+        },
+        {
+          "line": 83,
+          "desc": "折扣率范围校验位于落库之前，顺序正确，不应被报为校验时机错误"
+        }
+      ]
+    },
+    {
+      "id": "case_14",
+      "file": "eval/cases/case_14.py",
+      "title": "缓存：穿透、持锁加载与无锁清空",
+      "difficulty": "hard",
+      "rules": ["CC-01", "CC-02", "CC-03"],
+      "expected": [
+        {
+          "line": 30,
+          "type": "race_condition",
+          "severity": "high",
+          "group": "cache_stampede",
+          "desc": "get_or_load 的读缓存与写缓存分处两次加锁，中间没有互斥，并发下同一个 key 会被多次穿透到 loader"
+        },
+        {
+          "line": 39,
+          "type": "race_condition",
+          "severity": "high",
+          "group": "lock_around_loader",
+          "desc": "refresh 持有 _lock 时调用外部 loader，耗时不可控；loader 若回调本缓存其他方法，锁持有时间会放大到整个外部调用"
+        },
+        {
+          "line": 44,
+          "type": "race_condition",
+          "severity": "medium",
+          "group": "unlocked_clear",
+          "desc": "clear 不加锁直接清空字典，与 set/get 并发时可能清掉刚写入的条目，调用方会读到不一致状态"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 15,
+          "desc": "get 在锁内完成读取、过期判断与删除，是正确用法，不应被报为竞态"
+        },
+        {
+          "line": 21,
+          "desc": "过期条目在持锁状态下 del，写法正确，不应被报为并发修改"
+        }
+      ]
+    },
+    {
+      "id": "case_15",
+      "file": "eval/cases/case_15.py",
+      "title": "任务队列：worker 静默退出与异常丢失",
+      "difficulty": "hard",
+      "rules": ["EH-01", "EH-03"],
+      "expected": [
+        {
+          "line": 17,
+          "type": "design_issue",
+          "severity": "high",
+          "group": "unbounded_queue",
+          "desc": "queue.Queue() 无 maxsize 即无界，生产快于消费时会无限堆积直至 OOM；且 stop 之后再 submit 的任务永不执行，也无任何拒绝信号"
+        },
+        {
+          "line": 28,
+          "type": "exception_swallowing",
+          "severity": "high",
+          "group": "worker_dies",
+          "desc": "任务抛异常后直接 return 退出 worker 线程，失败没有任何记录，worker 数随时间归零，后续任务全部积压"
+        },
+        {
+          "line": 45,
+          "type": "exception_swallowing",
+          "severity": "medium",
+          "group": "no_context_in_batch",
+          "desc": "批处理把异常压成只含错误字符串的字典，丢失行标识与 traceback，无法定位是哪条数据出的问题"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 23,
+          "desc": "用 timeout 轮询并捕获 queue.Empty 以便响应停止信号，是正确写法"
+        },
+        {
+          "line": 33,
+          "desc": "join 阻塞等待队列清空，语义正确，不应被报为死锁"
+        }
+      ]
+    },
+    {
+      "id": "case_16",
+      "file": ["eval/cases/case_16/repo.py", "eval/cases/case_16/service.py"],
+      "title": "跨文件：仓储层自行提交使事务失效",
+      "difficulty": "hard",
+      "rules": ["DB-01", "AM-01", "AM-04"],
+      "expected": [
+        {
+          "line": 15,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "commit_in_repo",
+          "desc": "insert_order 在仓储函数内部 commit，调用方再也无法把建单与写明细合并成一个事务"
+        },
+        {
+          "line": 25,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "commit_in_repo",
+          "desc": "insert_items 同样在内部 commit，明细写到一半失败时已写入的部分无法撤销"
+        },
+        {
+          "line": 35,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "float_money",
+          "desc": "amount 以 float 0.0 起累加商品价格，金额随条目增多累积浮点误差"
+        },
+        {
+          "line": 41,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "no_rollback",
+          "desc": "place_order 只有 try/finally 关连接，没有 except 回滚；第 39 行明细写入失败时第 38 行的订单头已提交，留下孤儿订单"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 6,
+          "desc": "connect 每次新建连接，属简单实现，不违反本次规范条目"
+        },
+        {
+          "line": 19,
+          "desc": "insert_items 循环内逐条插入是正常写法，性能问题不在本次规范内"
+        }
+      ]
+    },
+    {
+      "id": "case_17",
+      "file": ["eval/cases/case_17/models.py", "eval/cases/case_17/api.py"],
+      "title": "跨文件：同资源两个接口返回类型不一致",
+      "difficulty": "hard",
+      "rules": ["DB-03"],
+      "expected": [
+        {
+          "line": 16,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "partial_projection",
+          "desc": "build_product 只取前 3 列，丢弃 stock；调用方只能在第 35 行用 row[3] 手动补，模型与查询列数强绑定"
+        },
+        {
+          "line": 41,
+          "type": "logic_error",
+          "severity": "high",
+          "group": "response_type_mismatch",
+          "desc": "list_products 返回 Product 对象列表，get_product 返回 dict，同一资源的两个接口响应结构不同，前者直接序列化会报 TypeError"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 12,
+          "desc": "to_dict 把模型转成扁平 dict，是正确做法，不应被报为缺陷"
+        },
+        {
+          "line": 28,
+          "desc": "查询结果为空时返回 None，判空正确"
+        }
+      ]
+    },
+    {
+      "id": "case_18",
+      "file": ["eval/cases/case_18/queue_client.py", "eval/cases/case_18/worker.py"],
+      "title": "跨文件：消费端静默丢消息",
+      "difficulty": "hard",
+      "rules": ["EH-01", "EH-03"],
+      "expected": [
+        {
+          "line": 10,
+          "type": "exception_swallowing",
+          "severity": "high",
+          "group": "decode_silent",
+          "desc": "反序列化失败返回空 dict，原始 payload 与解析错误一起丢失，调用方无法区分空消息和坏消息"
+        },
+        {
+          "line": 30,
+          "type": "exception_swallowing",
+          "severity": "high",
+          "group": "no_ack_on_failure",
+          "desc": "decode 返回空时直接 return，既没 ack 也没 nack，手动确认模式下这条消息会一直未确认并被反复重投"
+        },
+        {
+          "line": 31,
+          "type": "exception_swallowing",
+          "severity": "high",
+          "group": "unhandled_keyerror",
+          "desc": "直接取 data['order_id'] 与 data['amount']，缺字段即抛 KeyError；异常冒出消费循环后同样不会 nack，坏消息堵在队头"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 14,
+          "desc": "ack 内部直接调用 basic_ack，写法正确，不应被报为缺陷"
+        },
+        {
+          "line": 37,
+          "desc": "成功路径最后 ack，顺序正确，不应被报为重复确认"
+        }
+      ]
+    },
+    {
+      "id": "case_19",
+      "file": "eval/cases/case_19.py",
+      "title": "分页：负数偏移、计数与查询分离、无上限页大小",
+      "difficulty": "medium",
+      "rules": ["EH-04", "CC-02"],
+      "expected": [
+        {
+          "line": 10,
+          "type": "off_by_one",
+          "severity": "high",
+          "group": "no_page_validation",
+          "desc": "page_bounds 未校验 page 与 size 的下界，page=0 或负数时 start 为负，OFFSET 取负值在 SQLite 中直接报错"
+        },
+        {
+          "line": 18,
+          "type": "race_condition",
+          "severity": "medium",
+          "group": "count_query_split",
+          "desc": "COUNT 与 SELECT 是两次独立查询且无事务包裹，两次之间数据变化会导致 total 与实际返回行数不一致"
+        },
+        {
+          "line": 24,
+          "type": "design_issue",
+          "severity": "medium",
+          "group": "unbounded_page_size",
+          "desc": "LIMIT 的取值直接来自入参 size，没有上限校验，size 传百万级可一次性拉爆内存"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 6,
+          "desc": "connect 每次新建连接，属简单实现，不违反本次规范条目"
+        },
+        {
+          "line": 14,
+          "desc": "end 超过 total 时截断到 total，是正确做法，不应被报为 off_by_one"
+        },
+        {
+          "line": 31,
+          "desc": "count_all 使用参数化且无拼接，写法正确"
+        }
+      ]
+    },
+    {
+      "id": "case_20",
+      "file": "eval/cases/case_20.py",
+      "title": "重试：无差别捕获与静默耗尽",
+      "difficulty": "medium",
+      "rules": ["EH-01", "EH-03"],
+      "expected": [
+        {
+          "line": 12,
+          "type": "exception_swallowing",
+          "severity": "high",
+          "group": "retry_all_errors",
+          "desc": "except Exception 把 4xx、参数错误、认证失败等不可恢复的异常一并重试，重试无意义反而放大下游压力"
+        },
+        {
+          "line": 16,
+          "type": "exception_swallowing",
+          "severity": "high",
+          "group": "silent_failure",
+          "desc": "重试耗尽后直接 return None，没有日志也没有抛出，调用方无法区分「返回空」与「拉取失败」"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 4,
+          "desc": "MAX_RETRIES 作为模块级常量集中定义，是正确做法"
+        },
+        {
+          "line": 23,
+          "desc": "fetch_many 汇总结果并返回，写法正确，不应被报为吞掉个别失败"
+        }
+      ]
+    },
+    {
+      "id": "case_21",
+      "file": "eval/cases/case_21.py",
+      "title": "配置：无锁替换与泄漏内部引用",
+      "difficulty": "medium",
+      "rules": ["CC-01"],
+      "expected": [
+        {
+          "line": 16,
+          "type": "race_condition",
+          "severity": "high",
+          "group": "unlocked_load",
+          "desc": "load 直接替换 self._data 引用且不持锁，与 update 并发时后者的修改会被整体覆盖，与 get 并发时读到新旧混合状态"
+        },
+        {
+          "line": 26,
+          "type": "design_issue",
+          "severity": "high",
+          "group": "leak_internal_ref",
+          "desc": "snapshot 返回内部字典本身而非副本，调用方对返回值做任何修改都会污染全局配置；同文件 merged 用 dict() 拷贝，说明正确写法就在旁边"
+        }
+      ],
+      "distractors": [
+        {
+          "line": 11,
+          "desc": "初始化用 dict(DEFAULTS) 复制默认值，避免类级共享，写法正确"
+        },
+        {
+          "line": 20,
+          "desc": "update 在锁内修改字典，是正确用法，不应被报为竞态"
+        },
+        {
+          "line": 32,
+          "desc": "merged 先 dict() 拷贝再 update 入参，不改动原对象，是正确实现"
+        }
+      ]
     }
   ]
 }

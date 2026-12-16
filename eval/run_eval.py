@@ -17,19 +17,23 @@ def group_of(exp):
 
 
 def tool_findings(path):
-    """跑 ruff，返回 [(行号, 规则码)]。工具层覆盖以行号为准，规则码仅用于展示。"""
+    """跑 ruff，返回 [(行号, 规则码)]。跨文件时行号对齐到拼接后的坐标。"""
+    files = path if isinstance(path, list) else [path]
     exe = VENV_BIN / "ruff"
-    cmd = [str(exe) if exe.exists() else "ruff", "check", str(BASE_DIR / path),
-           "--select", LINTER_RULES, "--output-format", "concise"]
-    try:
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=30, cwd=BASE_DIR)
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        return []
     findings = []
-    for line in out.stdout.splitlines():
-        m = re.match(r"^.+?:(\d+):\d+: (\w+)", line)
-        if m:
-            findings.append((int(m.group(1)), m.group(2)))
+    offset = 0
+    for f in files:
+        cmd = [str(exe) if exe.exists() else "ruff", "check", str(BASE_DIR / f),
+               "--select", LINTER_RULES, "--output-format", "concise"]
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=30, cwd=BASE_DIR)
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            continue
+        for line in out.stdout.splitlines():
+            m = re.match(r"^.+?:(\d+):\d+: (\w+)", line)
+            if m:
+                findings.append((int(m.group(1)) + offset, m.group(2)))
+        offset += len((BASE_DIR / f).read_text(encoding="utf-8").splitlines()) + 2
     return findings
 
 
