@@ -53,11 +53,34 @@
   .tag.ok{background:rgba(63,185,80,.12);color:var(--ok)}
   .tag.warn{background:rgba(210,153,34,.12);color:var(--warn)}
   .case .body{padding:10px 12px;display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+  .case .plain{padding:10px 12px;font:12px/1.75 var(--mono);color:#c3cddd}
+  .case .plain div{margin-bottom:6px}
+  .case .plain .t{color:var(--accent)}
   .col h3{font-size:11px;color:var(--faint);margin:0 0 6px;font-weight:600}
   .col div{font:12px/1.75 var(--mono);color:#c3cddd}
   .col .none{color:var(--faint)}
   .ruff{padding:0 12px 10px;font:11.5px var(--mono);color:var(--faint)}
   .empty{color:var(--faint);text-align:center;padding:60px 20px;font-size:13px}
+  .runner{display:flex;gap:9px;align-items:center;padding:12px;border:1px solid var(--line);
+          border-radius:10px;background:var(--panel);flex-wrap:wrap}
+  .runner input{flex:1;min-width:240px;height:32px;padding:0 10px;border-radius:8px;
+                border:1px solid var(--line);background:#0c1017;color:var(--text);
+                font:12px var(--mono);outline:none}
+  .runner input:focus{border-color:#35507e}
+  .btn{height:32px;padding:0 14px;border-radius:8px;border:1px solid #35507e;
+       background:rgba(110,168,254,.1);color:var(--accent);cursor:pointer;font-size:12.5px}
+  .btn:hover{background:rgba(110,168,254,.18)}
+  .btn:disabled{opacity:.5;cursor:default}
+  .status{font:11.5px var(--mono);color:var(--muted)}
+  .status.bad{color:var(--bad)}
+  .clickable tbody tr{cursor:pointer}
+  .clickable tbody tr:hover{background:var(--panel2)}
+  .clickable tbody tr.sel{background:rgba(110,168,254,.1)}
+  pre{margin:8px 0 0;padding:10px;white-space:pre-wrap;word-break:break-all;
+      font:11px/1.55 var(--mono);color:#aab4c8;background:#0c1017;
+      border:1px solid var(--line);border-radius:8px;max-height:260px;overflow:auto}
+  details summary{cursor:pointer;color:var(--muted);font-size:11.5px}
+  details[open] summary{color:var(--accent);margin-bottom:4px}
 </style>
 </head>
 <body>
@@ -65,6 +88,23 @@
   <div class="brand"><span class="dot"></span>eval-console <small>代码审查评测 · 只读</small></div>
 </header>
 <main>
+  <h2>现场评测</h2>
+  <div class="runner">
+    <input id="caseInput" placeholder="留空跑全部 7 个用例，或填 case_03 case_05">
+    <button class="btn" id="runBtn">开始评测</button>
+    <span class="status" id="runStatus">会实际调用模型；结果不写入基线</span>
+  </div>
+
+  <h2>项目级审查</h2>
+  <div class="runner">
+    <input id="projPath" placeholder="项目目录（相对本项目根），如 eval/projects/my_-agent">
+    <input id="projFiles" type="number" min="1" max="20" value="5"
+           style="flex:0 0 88px;min-width:88px" title="最多审查几个核心文件">
+    <button class="btn" id="projBtn">开始审查</button>
+    <span class="status" id="projStatus">后台异步执行，单文件约 3-5 分钟</span>
+  </div>
+  <div id="projResult"></div>
+
   <h2>当前指标（每个用例最近一次审查）</h2>
   <div class="cards" id="cards"></div>
 
@@ -82,6 +122,10 @@
 
   <h2>逐用例明细</h2>
   <div id="cases"></div>
+
+  <h2>追踪明细（耗时 / token / 输入输出）</h2>
+  <div id="sessions"></div>
+  <div id="trace"></div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -195,7 +239,189 @@ function renderCases(cases) {
   }).join("");
 }
 
+async function runEval() {
+  const raw = $("caseInput").value.trim();
+  const cases = raw ? raw.split(/[\s,]+/).filter(Boolean) : [];
+  $("runBtn").disabled = true;
+  $("runStatus").className = "status";
+  $("runStatus").textContent = cases.length ? `正在评测 ${cases.join(" ")}…` : "正在评测全部用例…";
+
+  try {
+    const resp = await fetch("/api/run", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({cases}),
+    });
+    const data = await resp.json();
+    if (data.error) {
+      $("runStatus").className = "status bad";
+      $("runStatus").textContent = "失败：" + data.error;
+      return;
+    }
+    const s = data.summary;
+    $("runStatus").textContent =
+      `完成 ${data.elapsed_s}s · 召回 ${pct(s.recall)} · 严格 ${pct(s.strict_recall)} · ` +
+      `精确率 ${pct(s.precision)} · 误报率 ${pct(fpRate(s))}`;
+
+    const overview = await getJSON("/api/overview");
+    const detail = await getJSON("/api/cases");
+    renderCards(detail.summary, overview.accept);
+    renderCases(detail.cases);
+  } catch (err) {
+    $("runStatus").className = "status bad";
+    $("runStatus").textContent = "请求失败：" + err;
+  } finally {
+    $("runBtn").disabled = false;
+  }
+}
+
+async function runProject() {
+  const path = $("projPath").value.trim();
+  if (!path) {
+    $("projStatus").className = "status bad";
+    $("projStatus").textContent = "请填写项目目录";
+    return;
+  }
+  const files = Number($("projFiles").value) || 5;
+  $("projBtn").disabled = true;
+  $("projStatus").className = "status";
+  $("projStatus").textContent = "提交中…";
+  $("projResult").innerHTML = "";
+
+  try {
+    const resp = await fetch("/api/review-project", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({path, files}),
+    });
+    const data = await resp.json();
+    if (data.error) {
+      $("projStatus").className = "status bad";
+      $("projStatus").textContent = "失败：" + data.error;
+      $("projBtn").disabled = false;
+      return;
+    }
+    pollProject(data.task_id);
+  } catch (err) {
+    $("projStatus").className = "status bad";
+    $("projStatus").textContent = "请求失败：" + err;
+    $("projBtn").disabled = false;
+  }
+}
+
+async function pollProject(taskId) {
+  try {
+    const t = await (await fetch("/api/review-project/" + taskId)).json();
+    if (t.status === "running") {
+      $("projStatus").textContent =
+        `正在审查第 ${t.done}/${t.total || "?"} 个 · ${t.current || "准备中"}`;
+      setTimeout(() => pollProject(taskId), 2000);
+      return;
+    }
+    $("projBtn").disabled = false;
+    if (t.status === "error") {
+      $("projStatus").className = "status bad";
+      $("projStatus").textContent = "失败：" + t.error;
+      return;
+    }
+    $("projStatus").textContent = `完成 · 耗时 ${t.elapsed_s}s · ${t.result.core.length} 个文件`;
+    renderProject(t.result);
+  } catch (err) {
+    $("projStatus").className = "status bad";
+    $("projStatus").textContent = "轮询失败：" + err;
+    $("projBtn").disabled = false;
+  }
+}
+
+function renderProject(r) {
+  const total = r.results.reduce((n, x) => n + (x.issues ? x.issues.length : 0), 0);
+  const head = `<div class="legend">源文件 ${r.files.length} 个 · 核心审查 ${r.core.length} 个 · ` +
+    `项目说明 ${r.doc_chars} 字符 · 确认问题 ${total} 条</div>`;
+  const cards = r.results.map((x) => {
+    if (x.error) {
+      return `<div class="case"><div class="top"><b>${esc(x.file)}</b>` +
+        `<span class="tag err">失败</span><span class="meta">${esc(x.error)}</span></div></div>`;
+    }
+    const rows = (x.issues || []).map((i) =>
+      `<div>L${i.line} <span class="t">${esc(i.type)}</span> ` +
+      `<span class="meta">[${esc(i.severity)}]</span> ${esc(i.description)}</div>`).join("")
+      || `<div class="none">未发现问题</div>`;
+    return `<div class="case"><div class="top"><b>${esc(x.file)}</b>` +
+      `<span class="tag ok">${x.lines} 行</span>` +
+      `<span class="meta">轮次 ${x.rounds} · 工具 ${x.tool_calls}</span>` +
+      `<span class="meta">${esc(x.summary || "")}</span></div>` +
+      `<div class="plain">${rows}</div></div>`;
+  }).join("");
+  $("projResult").innerHTML = head + (cards || `<div class="empty">没有可审查的文件</div>`);
+}
+
+const shortPath = (p) => {
+  if (!p) return "—";
+  const parts = String(p).split("/").filter(Boolean);
+  return parts.slice(-2).join("/");
+};
+const clock = (t) => (t ? new Date(t * 1000).toLocaleString("zh-CN", {hour12: false}) : "—");
+
+async function loadSessions() {
+  const data = await getJSON("/api/sessions");
+  if (!data.sessions || !data.sessions.length) {
+    $("sessions").innerHTML = `<div class="empty">还没有审查记录</div>`;
+    return;
+  }
+  const rows = data.sessions.map((s) => `
+    <tr data-id="${s.session_id}">
+      <td>${clock(s.started_at)}</td>
+      <td style="text-align:left">${esc(shortPath(s.file))}</td>
+      <td>${s.events}</td>
+      <td>${s.tool_calls}</td>
+      <td>${s.latency_ms ? s.latency_ms + "ms" : "—"}</td>
+      <td>${s.tokens ? Number(s.tokens).toLocaleString() : "—"}</td>
+      <td style="text-align:left">${esc((s.models || []).join(", ") || "—")}</td>
+    </tr>`).join("");
+  $("sessions").innerHTML = `<table class="clickable"><thead><tr>
+    <th>时间</th><th>文件</th><th>事件</th><th>工具</th><th>耗时</th><th>token</th><th>模型</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+  $("sessions").querySelectorAll("tbody tr").forEach((tr) => {
+    tr.addEventListener("click", () => showTrace(tr.dataset.id, tr));
+  });
+}
+
+async function showTrace(sessionId, tr) {
+  $("sessions").querySelectorAll("tbody tr").forEach((x) => x.classList.remove("sel"));
+  tr.classList.add("sel");
+  $("trace").innerHTML = `<div class="empty">加载 ${esc(sessionId)}…</div>`;
+  const data = await getJSON("/api/sessions/" + sessionId);
+  if (data.error) {
+    $("trace").innerHTML = `<div class="empty">${esc(data.error)}</div>`;
+    return;
+  }
+  const rows = data.events.map((e) => {
+    const lat = e.latency_ms != null ? e.latency_ms + "ms" : "";
+    const tok = e.tokens && e.tokens.total_tokens
+      ? Number(e.tokens.total_tokens).toLocaleString() : "";
+    const payload = e.args != null ? e.args : (e.result != null ? e.result : e.error);
+    let text = "";
+    if (payload != null) {
+      text = typeof payload === "string" ? payload : JSON.stringify(payload, null, 1);
+    }
+    const short = text.length > 100 ? text.slice(0, 100) + " …" : text;
+    const body = text
+      ? `<details><summary>${esc(short)}</summary><pre>${esc(text)}</pre></details>` : "";
+    return `<tr><td>${e.seq}</td>
+      <td style="text-align:left">${esc(e.type)}</td>
+      <td style="text-align:left">${esc(e.name || "")}</td>
+      <td>${lat}</td><td>${tok}</td>
+      <td style="text-align:left">${body}</td></tr>`;
+  }).join("");
+  $("trace").innerHTML = `<table><thead><tr>
+    <th>seq</th><th>类型</th><th>名称</th><th>耗时</th><th>token</th>
+    <th style="text-align:left">输入 / 输出</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
+}
+
 (async function init() {
+  $("runBtn").addEventListener("click", runEval);
+  $("projBtn").addEventListener("click", runProject);
   const overview = await getJSON("/api/overview");
   const detail = await getJSON("/api/cases");
   $("runs").textContent = overview.baselines.length;
@@ -203,6 +429,7 @@ function renderCases(cases) {
   renderChart(overview.baselines, overview.accept);
   renderBase(overview.baselines);
   renderCases(detail.cases);
+  loadSessions();
 })();
 </script>
 </body>

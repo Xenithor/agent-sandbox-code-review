@@ -22,6 +22,7 @@ cp .env.example .env        # 填 DEEPSEEK_API_KEY 和 DASHSCOPE_API_KEY
 .venv/bin/python -m src.main eval                           # 离线评测，写 eval/baselines.jsonl
 .venv/bin/python eval/eval_retrieval.py                     # 检索层评测
 .venv/bin/python eval/judge.py                              # LLM-as-judge 与人工标注对照
+.venv/bin/python eval/console.py --port 8766                # 评测控制台，页面里可直接跑评测
 .venv/bin/python -m src.replay <session_id>                 # 回放某次审查
 .venv/bin/python -m src.replay <session_id> --export events.jsonl   # 导出 JSONL
 .venv/bin/uvicorn src.api:app --port 8000                   # HTTP 接口
