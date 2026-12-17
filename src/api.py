@@ -1,12 +1,10 @@
 """HTTP 接口：审查、在线指标、session 查询与人工接管标记。"""
-import uuid
-
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-from src.main import review_file
 from src.metrics import online_metrics
 from src.replay import replay
+from src.tasks import enqueue, get
 from src.tracing import record_takeover, store
 
 app = FastAPI(title="多智能体代码审查")
@@ -23,21 +21,16 @@ class TakeoverRequest(BaseModel):
 
 @app.post("/review")
 def review(req: ReviewRequest):
-    session_id = req.session_id or uuid.uuid4().hex[:8]
-    try:
-        result = review_file(req.path, session_id)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=400, detail=f"{type(exc).__name__}: {exc}"
-        ) from exc
-    report = result["report"]
-    return {
-        "session_id": session_id,
-        "summary": report.summary if report else "",
-        "issues": [i.model_dump() for i in report.issues] if report else [],
-        "rounds": result["attempts"],
-        "tool_calls": result["tool_calls"],
-    }
+    task_id = enqueue("review", {"path": req.path, "session_id": req.session_id})
+    return {"task_id": task_id, "status": "queued"}
+
+
+@app.get("/tasks/{task_id}")
+def task_detail(task_id: int):
+    row = get(task_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return row
 
 
 @app.get("/metrics")
