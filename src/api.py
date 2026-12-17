@@ -2,12 +2,14 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+from src.db import init_schema
 from src.metrics import online_metrics
 from src.replay import replay
 from src.tasks import enqueue, get
 from src.tracing import record_takeover, store
 
 app = FastAPI(title="多智能体代码审查")
+init_schema()
 
 
 class ReviewRequest(BaseModel):

@@ -2,6 +2,7 @@
 import argparse
 import time
 
+from src.db import init_schema
 from src.main import review_file
 from src.tasks import claim, finish, reclaim_stale
 
@@ -38,6 +39,7 @@ def main():
     parser.add_argument("--reclaim", type=int, default=600, help="running 超过多少秒放回队列")
     args = parser.parse_args()
 
+    init_schema()
     while True:
         stale = reclaim_stale(args.reclaim)
         if stale:
