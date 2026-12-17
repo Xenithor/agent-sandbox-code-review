@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-console</title>
+<style>
+  :root{
+    --bg:#0b0d12; --bg2:#0f1218; --panel:#141821; --panel2:#181d28;
+    --line:#232a37; --line2:#2d3646;
+    --text:#e8ecf3; --muted:#8a94a8; --faint:#5c667a;
+    --accent:#6ea8fe; --accent2:#8b5cf6;
+    --ok:#3fb950; --bad:#f85149; --warn:#d29922; --info:#58a6ff;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#151b2b 0%,var(--bg) 55%);
+       color:var(--text);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif;
+       -webkit-font-smoothing:antialiased}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#2a3242;border-radius:6px;border:2px solid transparent;background-clip:content-box}
+  ::-webkit-scrollbar-thumb:hover{background:#3a4457;background-clip:content-box}
+
+  header{display:flex;align-items:center;gap:14px;padding:0 18px;height:56px;
+         border-bottom:1px solid var(--line);background:rgba(20,24,33,.85);
+         backdrop-filter:blur(12px);position:sticky;top:0;z-index:20}
+  .brand{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.2px}
+  .dot{width:9px;height:9px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));
+       box-shadow:0 0 12px rgba(110,168,254,.7)}
+  .brand small{color:var(--faint);font-weight:400;font-size:11.5px;letter-spacing:.4px}
+  .searchbox{flex:1;max-width:520px;position:relative}
+  .searchbox input{width:100%;height:34px;padding:0 12px 0 34px;border-radius:9px;
+                   border:1px solid var(--line);background:#0d1017;color:var(--text);outline:none;font-size:13px}
+  .searchbox input:focus{border-color:#35507e;box-shadow:0 0 0 3px rgba(110,168,254,.12)}
+  .searchbox svg{position:absolute;left:11px;top:9px;opacity:.5}
+  .hint{position:absolute;right:10px;top:8px;font:11px var(--mono);color:var(--faint);
+        border:1px solid var(--line);border-radius:4px;padding:0 5px}
+  .toolbar{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line);
+       background:#121722;color:var(--muted);cursor:pointer;font-size:12.5px;display:inline-flex;
+       align-items:center;gap:6px;transition:.15s}
+  .btn:hover{border-color:var(--line2);color:var(--text);background:#171e2b}
+  .btn.on{border-color:#35507e;color:var(--accent);background:rgba(110,168,254,.08)}
+  .btn.link{border:none;background:none;padding:0 6px;color:var(--accent);text-decoration:none}
+
+  main{display:grid;grid-template-columns:320px 1fr;height:calc(100vh - 56px)}
+  aside{border-right:1px solid var(--line);overflow:auto;background:rgba(15,18,24,.6)}
+  section{overflow:auto}
+
+  .block{padding:14px 16px;border-bottom:1px solid var(--line)}
+  .block h2{font-size:11px;letter-spacing:.8px;text-transform:uppercase;color:var(--faint);
+            margin:0 0 10px;font-weight:600}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+  .card .k{font-size:11px;color:var(--muted)}
+  .card .v{font:600 18px/1.3 var(--mono);margin-top:2px}
+  .card .v small{font-size:11px;color:var(--faint);font-weight:400}
+  .card .v.bad{color:var(--bad)}
+
+  .trow{display:grid;grid-template-columns:1fr 34px 46px;gap:6px;font-size:12px;padding:5px 0;
+        border-bottom:1px dashed #1c2230}
+  .trow:last-child{border-bottom:none}
+  .trow .n{font-family:var(--mono);color:#c8d2e4;overflow:hidden;text-overflow:ellipsis}
+  .trow .c{font-family:var(--mono);color:var(--muted);text-align:right}
+  .trow .m{font-family:var(--mono);color:var(--faint);text-align:right;font-size:11px}
+  .trow.bad .c{color:var(--bad)}
+
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{font-size:12px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);
+        color:var(--muted);cursor:pointer;user-select:none;transition:.15s}
+  .chip:hover{color:var(--text);border-color:var(--line2)}
+  .chip.on{color:var(--accent);border-color:#35507e;background:rgba(110,168,254,.08)}
+
+  .session{padding:9px 16px;border-bottom:1px solid #171c26;cursor:pointer;position:relative}
+  .session:hover{background:#161b26}
+  .session.active{background:linear-gradient(90deg,rgba(110,168,254,.10),transparent 70%);
+                  border-left:2px solid var(--accent);padding-left:14px}
+  .session .sid{font-family:var(--mono);font-size:12.5px;display:flex;align-items:center;gap:6px}
+  .session .meta{color:var(--faint);font-size:11.5px;margin-top:2px;display:flex;gap:8px;align-items:center}
+  .tag{font:10.5px var(--mono);padding:0 5px;border-radius:4px;line-height:16px}
+  .tag.err{background:rgba(248,81,73,.14);color:var(--bad)}
+  .tag.ok{background:rgba(63,185,80,.12);color:var(--ok)}
+
+  .head{display:flex;align-items:center;gap:12px;padding:16px 22px;border-bottom:1px solid var(--line);
+         background:rgba(15,18,24,.5);position:sticky;top:0;backdrop-filter:blur(8px);z-index:10}
+  .head h1{font:600 15px/1.4 var(--mono);margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .head .sum{color:var(--faint);font-size:12px;white-space:nowrap}
+  .head .spacer{flex:1}
+
+  .timeline{padding:10px 22px 60px}
+  .step{display:grid;grid-template-columns:56px 92px 1fr;gap:0;padding:11px 0;
+        border-bottom:1px solid #191f2b;position:relative}
+  .step:hover{background:rgba(255,255,255,.012)}
+  .seq{font:11px var(--mono);color:var(--faint);padding-top:2px}
+  .seq b{display:block;color:var(--muted);font-size:12px}
+  .type{font:11.5px var(--mono);padding-top:1px}
+  .type span{display:inline-block;padding:1px 7px;border-radius:5px;
+             border:1px solid transparent;font-size:11px}
+  .t-user_input span{color:#9ecbff;background:rgba(88,166,255,.10);border-color:rgba(88,166,255,.25)}
+  .t-model_decision span{color:#c9a2ff;background:rgba(139,92,246,.10);border-color:rgba(139,92,246,.28)}
+  .t-tool_call span{color:#8fd19e;background:rgba(63,185,80,.10);border-color:rgba(63,185,80,.25)}
+  .t-tool_result span{color:#e3c07a;background:rgba(210,153,34,.10);border-color:rgba(210,153,34,.25)}
+  .t-approval span{color:#7fd1d8;background:rgba(56,189,248,.10);border-color:rgba(56,189,248,.25)}
+  .t-node span{color:#a9b4c7;background:rgba(255,255,255,.04);border-color:var(--line)}
+  .t-error span{color:var(--bad);background:rgba(248,81,73,.10);border-color:rgba(248,81,73,.3)}
+
+  .body{min-width:0}
+  .line1{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .name{font:12.5px var(--mono);color:#cfd8e8}
+  .lat{font:11px var(--mono);color:var(--faint)}
+  .main-text{font:12.5px/1.65 var(--mono);color:#c3cddd;word-break:break-word;white-space:pre-wrap;margin-top:3px}
+  .step.failed .main-text{color:#ffb4ae}
+  .bar{height:3px;border-radius:2px;margin-top:6px;background:linear-gradient(90deg,var(--accent),var(--accent2));opacity:.55;max-width:100%}
+  .step.failed .bar{background:linear-gradient(90deg,#f85149,#d29922)}
+  details{margin-top:5px}
+  details summary{cursor:pointer;color:var(--faint);font-size:11.5px;list-style:none}
+  details summary::-webkit-details-marker{display:none}
+  details summary:hover{color:var(--muted)}
+  details pre{margin:6px 0 0;padding:9px 11px;border:1px solid var(--line);border-radius:8px;
+              background:#0c1017;color:#aeb9cc;font:11.5px/1.6 var(--mono);overflow:auto;max-height:260px}
+
+  .empty{color:var(--faint);text-align:center;padding:80px 20px;font-size:13px}
+  .empty .big{font-size:26px;margin-bottom:8px;opacity:.5}
+
+  .runner{margin:14px 22px 4px;padding:14px 16px;border:1px solid var(--line);
+          border-radius:12px;background:linear-gradient(180deg,#151a24,#12161f)}
+  .runner .row{display:flex;gap:10px;margin-bottom:9px;flex-wrap:wrap}
+  .runner textarea{flex:1;min-height:64px;resize:vertical;padding:9px 11px;border-radius:9px;
+                   border:1px solid var(--line);background:#0c1017;color:var(--text);
+                   outline:none;font:13px/1.6 inherit}
+  .runner textarea:focus{border-color:#35507e;box-shadow:0 0 0 3px rgba(110,168,254,.10)}
+  .runner input{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--line);
+                background:#0c1017;color:var(--text);outline:none;font:12px var(--mono);width:180px}
+  .runner input:focus{border-color:#35507e}
+  .runner .run{height:32px;padding:0 18px;border-radius:8px;border:1px solid #35507e;
+               background:rgba(110,168,254,.14);color:#9ecbff;cursor:pointer;font-size:13px}
+  .runner .run:hover{background:rgba(110,168,254,.22)}
+  .runner .run:disabled{opacity:.5;cursor:default}
+  .runner .tip{color:var(--faint);font-size:11.5px;font-family:var(--mono)}
+  .verdict{display:none;margin-top:4px;padding:9px 12px;border-radius:9px;font-size:12.5px;
+           border:1px solid transparent;font-family:var(--mono)}
+  .verdict.show{display:block}
+  .verdict.pass{background:rgba(63,185,80,.10);border-color:rgba(63,185,80,.35);color:#7ee2a0}
+  .verdict.fail{background:rgba(248,81,73,.10);border-color:rgba(248,81,73,.35);color:#ffb4ae}
+  .verdict .why{margin-top:4px;color:#e0b0ac;font-size:11.5px;white-space:pre-wrap}
+
+  .results{position:absolute;top:42px;left:0;right:0;background:var(--panel2);border:1px solid var(--line2);
+           border-radius:10px;box-shadow:0 18px 40px rgba(0,0,0,.55);max-height:340px;overflow:auto;z-index:30}
+  .hit{padding:8px 12px;border-bottom:1px solid #1d2431;cursor:pointer;font-size:12px}
+  .hit:hover{background:#1b2230}
+  .hit .top{font:11.5px var(--mono);color:var(--muted)}
+  .hit .snip{color:var(--faint);font:11.5px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+  @media (max-width:860px){
+    main{grid-template-columns:1fr}
+    aside{display:none}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="dot"></span>agent-console <small>session replay</small></div>
+  <div class="searchbox">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path>
+    </svg>
+    <input id="q" placeholder="搜索 session、工具名、参数、错误…">
+    <span class="hint">/</span>
+    <div id="results" class="results" hidden></div>
+  </div>
+  <div class="toolbar">
+    <button class="btn" id="refresh">刷新</button>
+    <button class="btn" id="auto">自动刷新</button>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <div class="block">
+      <h2>概览</h2>
+      <div class="cards" id="cards"></div>
+    </div>
+    <div class="block">
+      <h2>工具调用</h2>
+      <div id="tools"></div>
+    </div>
+    <div class="block">
+      <h2>错误分布</h2>
+      <div id="errkinds"></div>
+    </div>
+    <div class="block">
+      <h2>会话</h2>
+      <div class="chips" id="chips">
+        <span class="chip on" data-f="all">全部</span>
+        <span class="chip" data-f="failed">仅失败</span>
+        <span class="chip" data-f="tool">含工具</span>
+      </div>
+    </div>
+    <div id="sessions"></div>
+  </aside>
+
+  <section>
+    <div class="head">
+      <h1 id="sid">未选择会话</h1>
+      <span class="sum" id="sum"></span>
+      <div class="spacer"></div>
+      <button class="btn" id="copy" hidden>复制 ID</button>
+      <a class="btn" id="export" hidden>导出 JSONL</a>
+    </div>
+    <div class="runner" id="runner">
+      <div class="row">
+        <textarea id="query" placeholder="输入指令，现场运行 Agent，例如：帮我算一下 1+1"></textarea>
+      </div>
+      <div class="row">
+        <input id="expect" placeholder="期望工具链，如 calculate（逗号分隔）">
+        <input id="keyword" placeholder="期望关键词（可选）">
+        <button class="run" id="run">运行并判定</button>
+        <span class="tip">不填期望则只展示结果</span>
+      </div>
+      <div class="verdict" id="verdict"></div>
+    </div>
+    <div class="timeline" id="timeline">
+      <div class="empty"><div class="big">◷</div>选择左侧会话查看执行时间线</div>
+    </div>
+  </section>
+</main>
+
+<script>
+const state = { sessions: [], current: null, events: [], filter: "all", auto: false, timer: null };
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+};
+const fmtTime = (ts) => ts ? new Date(ts * 1000).toLocaleString("zh-CN", { hour12: false }).replace(/\//g, "-") : "";
+const short = (v, n = 150) => {
+  if (v === null || v === undefined) return "";
+  let s = typeof v === "string" ? v : JSON.stringify(v);
+  s = s.replace(/\s+/g, " ").trim();
+  return s.length > n ? s.slice(0, n) + "…" : s;
+};
+
+async function getJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + " -> " + r.status);
+  return r.json();
+}
+
+/* ---------- 概览 ---------- */
+async function loadStats() {
+  const s = await getJSON("/api/stats");
+  const cards = [
+    ["会话", s.sessions], ["事件", s.events],
+    ["错误", s.errors, s.errors ? "bad" : ""],
+    ["平均步数", s.avg_steps],
+    ["Token", s.tokens || 0],
+  ];
+  const box = $("cards");
+  box.innerHTML = "";
+  for (const [k, v, cls] of cards) {
+    const c = el("div", "card");
+    c.append(el("div", "k", k));
+    const val = el("div", "v" + (cls ? " bad" : ""), String(v));
+    c.append(val);
+    box.append(c);
+  }
+
+  const tools = $("tools");
+  tools.innerHTML = "";
+  if (!s.tools || !s.tools.length) {
+    tools.append(el("div", "trow", "暂无工具调用"));
+  } else {
+    for (const t of s.tools) {
+      const row = el("div", "trow" + (t.errors ? " bad" : ""));
+      row.append(el("div", "n", t.name));
+      row.append(el("div", "c", String(t.calls)));
+      row.append(el("div", "m", t.errors ? t.errors + " err" : t.avg_ms + "ms"));
+      row.title = t.calls + " 次调用，" + t.errors + " 次失败，平均 " + t.avg_ms + "ms";
+      tools.append(row);
+    }
+  }
+
+  const kinds = $("errkinds");
+  kinds.innerHTML = "";
+  if (!s.error_kinds || !s.error_kinds.length) {
+    kinds.append(el("div", "trow", "没有错误"));
+  } else {
+    for (const k of s.error_kinds) {
+      const row = el("div", "trow bad");
+      row.append(el("div", "n", k.kind));
+      row.append(el("div", "c", String(k.count)));
+      row.append(el("div", "m", ""));
+      kinds.append(row);
+    }
+  }
+}
+
+/* ---------- 会话列表 ---------- */
+async function loadSessions() {
+  state.sessions = await getJSON("/api/sessions");
+  renderSessions();
+}
+
+function renderSessions() {
+  const box = $("sessions");
+  box.innerHTML = "";
+  let list = state.sessions;
+  if (state.filter === "failed") list = list.filter(s => s.errors > 0);
+  if (state.filter === "tool") list = list.filter(s => (s.tool_calls || 0) > 0);
+  if (!list.length) {
+    box.append(el("div", "empty", "没有匹配的会话"));
+    return;
+  }
+  for (const s of list) {
+    const row = el("div", "session" + (s.session_id === state.current ? " active" : ""));
+    const top = el("div", "sid", s.session_id);
+    row.append(top);
+    const meta = el("div", "meta");
+    meta.append(el("span", null, s.steps + " 步"));
+    meta.append(el("span", null, fmtTime(s.ended_at)));
+    if (s.errors) meta.append(el("span", "tag err", s.errors + " err"));
+    row.append(meta);
+    row.onclick = () => openSession(s.session_id);
+    box.append(row);
+  }
+}
+
+/* ---------- 时间线 ---------- */
+function detailOf(e) {
+  const r = e.result;
+  switch (e.type) {
+    case "user_input":
+      return { text: r && r.text !== undefined ? r.text : r };
+    case "model_decision": {
+      const calls = (r && r.tool_calls) || [];
+      if (calls.length) return { calls };
+      return { text: (r && r.content) || "" };
+    }
+    case "tool_call":
+      return { args: e.args };
+    case "tool_result":
+      return { error: e.error, result: r };
+    case "approval":
+      return { text: (r && r.decision) || "" };
+    case "node":
+      return { text: (r && r.message) || "" };
+    default:
+      return { text: e.error || r };
+  }
+}
+
+function renderTimeline() {
+  const box = $("timeline");
+  box.innerHTML = "";
+  const events = state.events;
+  if (!events.length) {
+    box.append(el("div", "empty", "该会话没有事件"));
+    return;
+  }
+  const maxLat = Math.max(1, ...events.map(e => e.latency_ms || 0));
+  const t0 = events[0].created_at || 0;
+
+  for (const e of events) {
+    const failed = e.type === "error" || (e.error && String(e.error).length);
+    const step = el("div", "step" + (failed ? " failed" : ""));
+
+    const seq = el("div", "seq");
+    seq.append(el("b", null, "#" + e.seq));
+    seq.append(el("span", null, " +" + Math.round(((e.created_at || t0) - t0) * 1000) + "ms"));
+
+    const type = el("div", "type t-" + e.type);
+    type.append(el("span", null, e.type));
+
+    const body = el("div", "body");
+    const d = detailOf(e);
+    const line1 = el("div", "line1");
+    if (e.name) line1.append(el("span", "name", e.name));
+    if (e.latency_ms !== null && e.latency_ms !== undefined) {
+      line1.append(el("span", "lat", e.latency_ms + "ms"));
+    }
+    if (line1.childNodes.length) body.append(line1);
+
+    if (d.calls) {
+      body.append(el("div", "main-text", "tool_calls: " + d.calls.map(c => c.name).join(", ")));
+    } else if (d.args !== undefined) {
+      body.append(el("div", "main-text", short(d.args)));
+    } else if (d.error) {
+      body.append(el("div", "main-text", "ERR " + d.error));
+    } else {
+      body.append(el("div", "main-text", short(d.text)));
+    }
+
+    if (e.latency_ms) {
+      const bar = el("div", "bar");
+      bar.style.width = Math.max(4, Math.round(e.latency_ms / maxLat * 100)) + "%";
+      body.append(bar);
+    }
+
+    const raw = {};
+    if (e.args !== null && e.args !== undefined) raw.args = e.args;
+    if (e.result !== null && e.result !== undefined) raw.result = e.result;
+    if (e.tokens) raw.tokens = e.tokens;
+    if (Object.keys(raw).length) {
+      const det = document.createElement("details");
+      det.append(el("summary", null, "详情"));
+      const pre = el("pre", null, JSON.stringify(raw, null, 2));
+      det.append(pre);
+      body.append(det);
+    }
+
+    step.append(seq, type, body);
+    box.append(step);
+  }
+}
+
+async function openSession(sid) {
+  state.current = sid;
+  renderSessions();
+  state.events = await getJSON("/api/events?session=" + encodeURIComponent(sid));
+  $("sid").textContent = sid;
+  const errors = state.events.filter(e => e.error).length;
+  $("sum").textContent = state.events.length + " 步" + (errors ? " · " + errors + " 处错误" : "");
+  $("copy").hidden = false;
+  $("export").hidden = false;
+  $("export").href = "/api/export?session=" + encodeURIComponent(sid);
+  renderTimeline();
+}
+
+/* ---------- 搜索 ---------- */
+let searchTimer = null;
+function onSearchInput() {
+  const q = $("q").value.trim();
+  const box = $("results");
+  clearTimeout(searchTimer);
+  if (!q) { box.hidden = true; box.innerHTML = ""; return; }
+  searchTimer = setTimeout(async () => {
+    const hits = await getJSON("/api/search?q=" + encodeURIComponent(q));
+    box.innerHTML = "";
+    if (!hits.length) {
+      box.append(el("div", "hit", "没有匹配结果"));
+    } else {
+      for (const h of hits) {
+        const item = el("div", "hit");
+        item.append(el("div", "top", h.session_id + " #" + h.seq + " · " + h.type + (h.name ? " · " + h.name : "")));
+        item.append(el("div", "snip", h.snippet));
+        item.onclick = () => { box.hidden = true; openSession(h.session_id); };
+        box.append(item);
+      }
+    }
+    box.hidden = false;
+  }, 220);
+}
+
+/* ---------- 现场运行 ---------- */
+async function runTest() {
+  const query = $("query").value.trim();
+  if (!query) { $("query").focus(); return; }
+  const btn = $("run");
+  btn.disabled = true; btn.textContent = "运行中…";
+  const verdictBox = $("verdict");
+  verdictBox.className = "verdict show";
+  verdictBox.textContent = "正在执行 Agent…";
+
+  try {
+    const resp = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        query,
+        expect_tools: $("expect").value.split(",").map(s => s.trim()).filter(Boolean),
+        keyword: $("keyword").value.trim(),
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+
+    const v = data.verdict;
+    verdictBox.className = "verdict show " + (v.passed ? "pass" : "fail");
+    const head = (v.passed ? "PASS" : "FAIL") + " · " + v.steps + " 步 · " +
+                 data.elapsed_ms + "ms · 工具链 [" + v.tools.join(", ") + "]";
+    verdictBox.textContent = head;
+    if (v.reasons && v.reasons.length) {
+      const why = el("div", "why", v.reasons.join("\n"));
+      verdictBox.append(why);
+    }
+
+    state.current = data.session_id;
+    state.events = data.events;
+    $("sid").textContent = data.session_id;
+    $("sum").textContent = data.events.length + " 步 · " + (data.error ? "运行异常" : "已执行");
+    $("copy").hidden = false;
+    $("export").hidden = false;
+    $("export").href = "/api/export?session=" + encodeURIComponent(data.session_id);
+    renderTimeline();
+    loadStats(); loadSessions();
+  } catch (err) {
+    verdictBox.className = "verdict show fail";
+    verdictBox.textContent = "运行失败：" + err.message;
+  } finally {
+    btn.disabled = false; btn.textContent = "运行并判定";
+  }
+}
+
+$("run").onclick = runTest;
+$("query").addEventListener("keydown", (ev) => {
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") { ev.preventDefault(); runTest(); }
+});
+
+/* ---------- 事件绑定 ---------- */
+$("q").addEventListener("input", onSearchInput);
+document.addEventListener("click", (ev) => {
+  if (!ev.target.closest(".searchbox")) $("results").hidden = true;
+});
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "/" && document.activeElement.tagName !== "INPUT") {
+    ev.preventDefault(); $("q").focus();
+  }
+  if (ev.key === "Escape") { $("results").hidden = true; $("q").blur(); }
+});
+
+$("chips").addEventListener("click", (ev) => {
+  const chip = ev.target.closest(".chip");
+  if (!chip) return;
+  [...$("chips").children].forEach(c => c.classList.remove("on"));
+  chip.classList.add("on");
+  state.filter = chip.dataset.f;
+  renderSessions();
+});
+
+$("refresh").onclick = () => { loadStats(); loadSessions(); if (state.current) openSession(state.current); };
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(state.current); $("copy").textContent = "已复制"; }
+  catch (e) { $("copy").textContent = "复制失败"; }
+  setTimeout(() => $("copy").textContent = "复制 ID", 1200);
+};
+$("auto").onclick = () => {
+  state.auto = !state.auto;
+  $("auto").classList.toggle("on", state.auto);
+  clearInterval(state.timer);
+  if (state.auto) {
+    state.timer = setInterval(() => {
+      loadStats(); loadSessions();
+      if (state.current) openSession(state.current);
+    }, 5000);
+  }
+};
+
+loadStats(); loadSessions();
+</script>
+</body>
+</html>
