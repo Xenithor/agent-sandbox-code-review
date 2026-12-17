@@ -4,6 +4,8 @@ import time
 from contextvars import ContextVar
 from pathlib import Path
 
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
 import litellm
 from dotenv import load_dotenv
 
@@ -11,7 +13,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 litellm.drop_params = True
-os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 USAGE: ContextVar = ContextVar("usage", default=None)
 

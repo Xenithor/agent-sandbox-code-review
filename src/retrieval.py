@@ -3,7 +3,6 @@ import math
 import os
 import re
 from collections import Counter, defaultdict
-from pathlib import Path
 
 import litellm
 
@@ -114,7 +113,6 @@ def _cosine(a, b):
 
 
 def _vector_recall(query, top_k):
-    chunks = _chunks()
     try:
         q = _embed([query])[0]
         vecs = _chunk_vecs()

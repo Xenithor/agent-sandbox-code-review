@@ -72,7 +72,7 @@ def print_result(result):
     for d in rejected:
         print(f"   [否决] [{d.index}] {d.reason}")
 
-    print(f"\n── summarizer 报告")
+    print("\n── summarizer 报告")
     if report:
         print(f"   {report.summary}")
         for issue in report.issues:
