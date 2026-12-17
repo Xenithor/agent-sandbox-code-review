@@ -4,6 +4,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+from src.models import ROLE_MODEL
 from src.nodes import graph
 from src.prompts import active_versions
 from src.tracing import session
@@ -96,6 +97,7 @@ def cmd_review(path):
 def record_baseline(summary):
     record = {
         "time": datetime.now().isoformat(timespec="seconds"),
+        "model": ROLE_MODEL["reviewer"],
         "prompts": active_versions(),
         "cases": summary["cases"],
         **{k: round(summary[k], 4) for k in METRICS},
@@ -123,7 +125,10 @@ def record_baseline(summary):
     print(f"\n── 基线已记录：{BASELINE_FILE.name}")
     print(f"   提示版本 {record['prompts']}")
     if last:
-        print(f"   对比上一版（{last['time']}，{last['prompts']}）：")
+        same = last.get("model") == record["model"] and last.get("cases") == record["cases"]
+        print(f"   对比上一版（{last['time']}，{last.get('model', '未记录模型')}）：")
+        if not same:
+            print("   注意：模型或用例数不同，以下差异不可归因")
         for key in METRICS:
             if key not in last:
                 print(f"   {key:18} {'（旧基线无此项）':>10} → {record[key]:>7.1%}")
