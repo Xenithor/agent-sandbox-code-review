@@ -10,3 +10,4 @@ events.db
 *.db
 .DS_Store
 .idea/
+eval/logs/

@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -38,9 +39,9 @@ def _record_usage(resp, model):
     })
 
 ROLE_MODEL = {
-    "reviewer": os.getenv("MODEL_REVIEWER", "deepseek-reasoner"),
-    "verifier": os.getenv("MODEL_VERIFIER", "deepseek-chat"),
-    "summarizer": os.getenv("MODEL_SUMMARIZER", "deepseek-chat"),
+    "reviewer": os.getenv("MODEL_REVIEWER", "qwen3.8-flash"),
+    "verifier": os.getenv("MODEL_VERIFIER", "qwen3.8-flash"),
+    "summarizer": os.getenv("MODEL_SUMMARIZER", "qwen3.8-flash"),
     "judge": os.getenv("MODEL_JUDGE", "qwen3.8-flash"),
 }
 
@@ -51,6 +52,16 @@ PROVIDERS = {
         "prefix": "deepseek/",
         "api_key": os.getenv("DEEPSEEK_API_KEY"),
         "api_base": os.getenv("DEEPSEEK_BASE_URL"),
+    },
+    "zhipu": {
+        "prefix": "openai/",
+        "api_key": os.getenv("ZHIPU_API_KEY"),
+        "api_base": os.getenv("ZHIPU_BASE_URL", "https://open.bigmodel.cn/api/paas/v4"),
+    },
+    "openrouter": {
+        "prefix": "openai/",
+        "api_key": os.getenv("OPENROUTER_API_KEY"),
+        "api_base": os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
     },
     "dashscope": {
         "prefix": "openai/",
@@ -64,7 +75,13 @@ NO_TOOLS = ()
 
 
 def _provider_for(model):
-    return "deepseek" if model.startswith("deepseek") else "dashscope"
+    if model.startswith("deepseek"):
+        return "deepseek"
+    if model.startswith("glm"):
+        return "zhipu"
+    if "/" in model:
+        return "openrouter"
+    return "dashscope"
 
 
 def _call(model, messages, tools=None, temperature=0.0, force_tool=True):
@@ -89,12 +106,12 @@ def _call(model, messages, tools=None, temperature=0.0, force_tool=True):
     return resp
 
 
-MODEL_RETRIES = 1
+MODEL_RETRIES = 3
 
 
 def _call_with_retry(model, messages, tools, temperature, force_tool,
                      retries=MODEL_RETRIES):
-    """同一模型先重试，SSL EOF 这类瞬时错误通常重试即可恢复。"""
+    """同一模型先重试，限流和 SSL EOF 这类瞬时错误通常重试即可恢复。"""
     last = None
     for attempt in range(retries + 1):
         try:
@@ -102,8 +119,10 @@ def _call_with_retry(model, messages, tools, temperature, force_tool,
         except Exception as exc:
             last = exc
             if attempt < retries:
+                wait = 2 ** attempt
                 print(f"[重试 {attempt + 1}/{retries}] {model} "
-                      f"{type(exc).__name__}: {str(exc)[:80]}")
+                      f"{type(exc).__name__}: {str(exc)[:60]}，{wait}s 后再试")
+                time.sleep(wait)
     raise last
 
 
