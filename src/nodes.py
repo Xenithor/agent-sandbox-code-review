@@ -4,7 +4,7 @@ from langgraph.graph import END, START, StateGraph
 
 from src.context import build_messages, clip_code, final_messages
 from src.models import ROLE_MODEL, _call_with_fallback, structured
-from src.retrieval import format_rules, retrieve
+from src.retrieval import _chunks, format_rules
 from src.schemas import (
     Decision,
     ReviewOutput,
@@ -79,7 +79,7 @@ def _rejected_notes(state):
 @traced("reviewer")
 def reviewer(state: ReviewState) -> dict:
     path = state["file_path"]
-    rules = retrieve(state["code"], top_k=3)
+    rules = _chunks()
     rules_text = format_rules(rules)
     doc = state.get("project_doc", "")
     if doc:
