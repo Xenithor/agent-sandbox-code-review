@@ -48,6 +48,26 @@ def finish(task_id, result=None, error=None):
         )
 
 
+# 超时后放回队列的次数上限。claim 时 attempts 已自增，所以比的是自增后的值。
+MAX_ATTEMPTS = 3
+
+
+def requeue(task_id, note, max_attempts=MAX_ATTEMPTS):
+    """超时任务放回队列；已到重试上限才判 failed。"""
+    with connect() as conn:
+        row = conn.execute(
+            """UPDATE tasks
+               SET status = CASE WHEN attempts >= %s THEN 'failed' ELSE 'queued' END,
+                   error = %s,
+                   started_at = NULL,
+                   finished_at = CASE WHEN attempts >= %s THEN now() ELSE NULL END
+               WHERE id = %s
+               RETURNING status, attempts""",
+            (max_attempts, note, max_attempts, task_id),
+        ).fetchone()
+    return {"status": row[0], "attempts": row[1]}
+
+
 def reclaim_stale(seconds=600):
     with connect() as conn:
         rows = conn.execute(

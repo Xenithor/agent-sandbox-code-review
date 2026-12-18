@@ -6,7 +6,7 @@ import time
 
 from src.db import init_schema
 from src.main import review_file
-from src.tasks import claim, finish, reclaim_stale
+from src.tasks import claim, finish, reclaim_stale, requeue
 
 # 单个任务的硬上限。litellm 的 timeout 不总是生效（实测卡在 socket 读上），
 # 没有这一层的话一个卡死的调用会把唯一的 worker 永久占住，任务一直停在 running。
@@ -49,7 +49,10 @@ def run_once(deadline=DEFAULT_DEADLINE):
 
     threading.Thread(target=body, daemon=True).start()
     if not done.wait(deadline):
-        finish(task["id"], error=f"任务超时（>{deadline}s），worker 退出等待重启")
+        # 超时不判死：放回队列再试，模型卡一下不该等于任务丢失。到 attempts 上限才 failed。
+        state = requeue(task["id"], f"第 {task['attempts']} 次执行超时（>{deadline}s）")
+        print(f"[超时] 任务 {task['id']} → {state['status']}（attempts={state['attempts']}）",
+              flush=True)
         return "timeout"
 
     if "error" in box:
@@ -75,7 +78,7 @@ def main():
         outcome = run_once(args.deadline)
         if outcome == "timeout":
             # 卡住的线程收不回来，只能让进程退出，交给 restart: unless-stopped 重启
-            print(f"[超时] 任务超过 {args.deadline}s，退出进程等待重启", flush=True)
+            print("[退出] 卡住的线程无法回收，进程退出等待重启", flush=True)
             sys.exit(1)
         if not outcome:
             time.sleep(args.interval)
