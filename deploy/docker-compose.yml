@@ -40,6 +40,10 @@ services:
     command: ["python", "-m", "src.worker"]
     environment:
       DATABASE_URL: postgresql://review:review@db:5432/review
+      SANDBOX_SOCK: /run/sandbox/sandbox.sock
+    volumes:
+      # 沙箱要 root + cgroup，跑在宿主机上；容器只通过 unix socket 找它
+      - /home/xh/run:/run/sandbox:ro
     env_file:
       - ../.env
     depends_on:

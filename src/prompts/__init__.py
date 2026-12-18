@@ -5,7 +5,7 @@ PROMPT_DIR = Path(__file__).resolve().parent
 
 ACTIVE = {
     "system": "v1",
-    "reviewer": "v5",
+    "reviewer": "v6",
     "verifier": "v1",
     "summarizer": "v1",
     "judge": "v1",
