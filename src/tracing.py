@@ -1,3 +1,4 @@
+import os
 import time
 import uuid
 from contextlib import contextmanager
@@ -10,7 +11,8 @@ from agent_console import EventStore, Tracer
 from src.models import USAGE
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-store = EventStore(BASE_DIR / "events.db")
+# 容器里 events.db 要落在挂载卷上，否则重建容器观测数据全丢
+store = EventStore(Path(os.environ.get("EVENTS_DB", BASE_DIR / "events.db")))
 _tracer: ContextVar = ContextVar("tracer", default=None)
 
 

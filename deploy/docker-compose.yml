@@ -23,6 +23,9 @@ services:
       dockerfile: deploy/Dockerfile
     environment:
       DATABASE_URL: postgresql://review:review@db:5432/review
+      EVENTS_DB: /data/events.db
+    volumes:
+      - /home/xh/data:/data
     env_file:
       - ../.env
     ports:
@@ -41,9 +44,12 @@ services:
     environment:
       DATABASE_URL: postgresql://review:review@db:5432/review
       SANDBOX_SOCK: /run/sandbox/sandbox.sock
+      EVENTS_DB: /data/events.db
     volumes:
       # 沙箱要 root + cgroup，跑在宿主机上；容器只通过 unix socket 找它
       - /home/xh/run:/run/sandbox:ro
+      # 观测库落盘，容器重建不丢
+      - /home/xh/data:/data
     env_file:
       - ../.env
     depends_on:

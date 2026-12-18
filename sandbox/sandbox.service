@@ -1,0 +1,13 @@
+[Unit]
+Description=Sandbox unix socket service (namespaces + cgroup + seccomp)
+After=network.target
+
+[Service]
+Type=simple
+ExecStartPre=/bin/mkdir -p /home/xh/run
+ExecStart=/usr/bin/python3 /home/xh/sandbox/service.py --socket /home/xh/run/sandbox.sock
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
