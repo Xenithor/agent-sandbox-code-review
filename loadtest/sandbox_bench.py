@@ -83,16 +83,33 @@ def main():
 
     threads = [threading.Thread(target=worker) for _ in range(args.concurrency)]
     started = time.perf_counter()
+
+    # 每 2 秒打一行进度，方便另开终端 tail -f 实时看
+    stop = threading.Event()
+
+    def reporter():
+        while not stop.wait(2.0):
+            with lock:
+                ok, bad = len(latencies), len(errors)
+            elapsed = time.perf_counter() - started
+            print(f"[{elapsed:6.1f}s] 完成={ok + bad}/{args.requests} 成功={ok} 失败={bad} "
+                  f"成功QPS={ok / elapsed:.2f}", flush=True)
+
+    threading.Thread(target=reporter, daemon=True).start()
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    stop.set()
     wall = time.perf_counter() - started
 
     done = len(latencies) + len(errors)
+    ok = len(latencies)
     print(f"mode={args.mode} requests={args.requests} concurrency={args.concurrency} "
           f"timeout_ms={args.timeout_ms}")
-    print(f"QPS={args.requests / wall:.2f}  wall={wall:.2f}s  完成={done}")
+    # QPS 按成功计：连接被拒（如 backlog 满）会瞬间返回，算进吞吐会得到虚高的假数字
+    print(f"成功QPS={ok / wall:.2f}  总请求/秒={args.requests / wall:.2f}  "
+          f"wall={wall:.2f}s  完成={done}")
     if latencies:
         print(f"P50={percentile(latencies, 50):.1f}ms  P95={percentile(latencies, 95):.1f}ms  "
               f"max={max(latencies):.1f}ms  mean={statistics.mean(latencies):.1f}ms")

@@ -104,6 +104,8 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
+    # socketserver 默认 backlog 只有 5，并发连接超过 5 个时 connect 直接 EAGAIN
+    request_queue_size = 128
 
 
 def main():

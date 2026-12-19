@@ -123,14 +123,14 @@ namespace + pivot_root + cgroup v2 + seccomp + capset
 
 延迟必须分两个口径：`started_at → finished_at` 是服务处理时间，`created_at → finished_at` 是用户实际等待（含排队，单 worker 下约等于队列位置 × 167 秒）。
 
-**这些数字不能推出的结论**：n=5/6 不能当 SLA；只测到 2 个 worker，第 3 个的内存可行性未测（当前宿主 available 536 MB）；沙箱 quick 模式并发不加速是已确认现象，串行点未定位。
+**这些数字不能推出的结论**：n=5/6 不能当 SLA；只测到 2 个 worker，第 3 个的内存可行性未测（当前宿主 available 536 MB）；沙箱单机吞吐约 19 QPS 的成本结构已定位（解释器启动约 30ms + 沙箱约 18ms，非内核锁）。完整方法与边界见 [docs/benchmark.md](docs/benchmark.md)。
 
 ## 5. 快速开始
 
 ```bash
 # 本地跑审查（macOS 可用，沙箱部分需 Linux）
 python -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env                     # 填 DASHSCOPE_API_KEY（.env.example 里若仍写 MODEL_REVIEWER=deepseek-reasoner，则还需 DEEPSEEK_API_KEY）
+cp .env.example .env                     # 填 DASHSCOPE_API_KEY（默认四个角色都用 qwen3.8-flash）
 
 .venv/bin/python -m src.main review eval/cases/case_01.py   # 审查单个文件
 .venv/bin/python -m src.main eval                           # 离线评测
@@ -158,7 +158,7 @@ cd sandbox && bash tests/step6.sh        # 11 条隔离验收
 | `peak_mem_kb` 多进程虚高 | 各进程 `VmHWM` 相加，共享页重复计入（fork 用例报 268MB） |
 | `reclaim_stale` 不检查 `attempts` | worker 反复崩溃时同一任务会被无限捞回 |
 | `cpu.max` 硬编码 0.5 核 | 不能按任务调整 |
-| 沙箱并发不加速 | QPS 平台期 19–20，根因未定位 |
+| 沙箱吞吐约 19 QPS，不随并发提升 | 单次成本 = 解释器启动约 30ms + 沙箱约 18ms，2 vCPU 下已饱和 |
 | 精确率 60–64% 波动 | 只能说区间，不能说点值 |
 | 跨文件审查弱（2/8） | 单文件能力强，跨文件关联弱 |
 | 模型产出不稳定 | `temperature=0` 下工具调用次数仍在 20–24 波动 |
