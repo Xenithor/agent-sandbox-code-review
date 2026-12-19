@@ -68,16 +68,28 @@ def requeue(task_id, note, max_attempts=MAX_ATTEMPTS):
     return {"status": row[0], "attempts": row[1]}
 
 
-def reclaim_stale(seconds=600):
+def reclaim_stale(seconds=600, max_attempts=MAX_ATTEMPTS):
+    """回收超时的 running 任务；已到重试上限的判 failed，否则放回队列。
+
+    返回 {"requeued": [...], "failed": [...]}。不检查 attempts 的话，
+    worker 反复在同一任务上崩溃会把它无限捞回来。
+    """
     with connect() as conn:
         rows = conn.execute(
-            """UPDATE tasks SET status = 'queued'
+            """UPDATE tasks
+               SET status = CASE WHEN attempts >= %s THEN 'failed' ELSE 'queued' END,
+                   error = CASE WHEN attempts >= %s THEN '被回收：已达重试上限' ELSE error END,
+                   started_at = NULL,
+                   finished_at = CASE WHEN attempts >= %s THEN now() ELSE NULL END
                WHERE status = 'running'
                  AND started_at < now() - make_interval(secs => %s)
-               RETURNING id""",
-            (seconds,),
+               RETURNING id, status""",
+            (max_attempts, max_attempts, max_attempts, seconds),
         ).fetchall()
-    return [r[0] for r in rows]
+    out = {"requeued": [], "failed": []}
+    for tid, status in rows:
+        out["requeued" if status == "queued" else "failed"].append(tid)
+    return out
 
 
 def get(task_id):

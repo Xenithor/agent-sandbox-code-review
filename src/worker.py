@@ -73,8 +73,12 @@ def main():
     init_schema()
     while True:
         stale = reclaim_stale(args.reclaim)
-        if stale:
-            print(f"[回收] {len(stale)} 个超时任务: {stale}", flush=True)
+        if stale["requeued"]:
+            print(f"[回收] {len(stale['requeued'])} 个超时任务放回队列: {stale['requeued']}",
+                  flush=True)
+        if stale["failed"]:
+            print(f"[回收] {len(stale['failed'])} 个任务已达重试上限，判失败: {stale['failed']}",
+                  flush=True)
         outcome = run_once(args.deadline)
         if outcome == "timeout":
             # 卡住的线程收不回来，只能让进程退出，交给 restart: unless-stopped 重启

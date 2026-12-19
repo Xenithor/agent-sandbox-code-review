@@ -5,6 +5,6 @@ fastapi==0.166.0
 uvicorn==0.56.0
 pytest==9.2.0
 litellm==1.113.0
-psycopg[binary]==3.3.10
+psycopg[binary,pool]==3.3.10
 ruff==0.14.0
 mypy==1.14.0

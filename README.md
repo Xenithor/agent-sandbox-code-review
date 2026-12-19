@@ -20,7 +20,7 @@ POST /review
    ↓
 tasks 表（PostgreSQL）        ← 任务持久化，进程重启不丢
    ↓  FOR UPDATE SKIP LOCKED
-worker 循环                   ← 多 worker 并发，每任务恰好执行一次
+worker 循环                   ← 多 worker 并发领取，同一任务不会被同时领取（至少一次语义）
    ↓
 reviewer → verifier → summarizer   ← 三 Agent 协作 + 工具调用
    ↓                    ↑
@@ -51,6 +51,7 @@ namespace + pivot_root + cgroup v2 + seccomp + capset
 ### 3.2 后端调度
 
 - `tasks` 表 + `FOR UPDATE SKIP LOCKED`，不用 Redis：跨进程、跨机器都成立，worker 崩溃时连接断开自动释放锁
+- **任务语义是至少一次，不是恰好一次**：`SKIP LOCKED` 只保证同一时刻不会被两个 worker 领取；worker 领取后崩溃，任务会被 `reclaim_stale` 放回队列重跑。实测的 `attempts` 全 1 只说明"这批没发生过重复"，不等于结构上排除了重复
 - 超时不判死：任务回 `queued` 重试，`attempts >= 3` 才判 `failed`（一次模型抖动不该等于任务丢失）
 - 任务硬超时 300s：`litellm` 的 `timeout` 实测不生效（会卡在 socket 读），到点标记失败并退出进程，靠容器重启换干净进程
 - 观测与结果都落盘：`events.db` 挂 `/data`，`run_tests` 的工具输出写进 `tasks.result`

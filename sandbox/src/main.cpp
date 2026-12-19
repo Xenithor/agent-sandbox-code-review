@@ -97,20 +97,22 @@ static std::string cg_setup(pid_t child, int mem_mb, int max_pids) {
     std::string path = name;
 
     if (mkdir(path.c_str(), 0755) != 0) {
-        fprintf(stderr, "[warn] cgroup 不可用：%s（资源限制未生效）\n", strerror(errno));
+        fprintf(stderr, "[error] cgroup 不可用：%s\n", strerror(errno));
         return "";
     }
 
+    // 三项限额任一写不进去都不算装好；调用方据此拒绝执行（fail-closed）
     char buf[64];
     snprintf(buf, sizeof(buf), "%d", mem_mb * 1024 * 1024);
-    cg_write(path + "/memory.max", buf);
+    bool ok = cg_write(path + "/memory.max", buf);
     snprintf(buf, sizeof(buf), "%d", max_pids);
-    cg_write(path + "/pids.max", buf);
-    cg_write(path + "/cpu.max", "50000 100000");
+    ok = cg_write(path + "/pids.max", buf) && ok;
+    ok = cg_write(path + "/cpu.max", "50000 100000") && ok;
 
     snprintf(buf, sizeof(buf), "%d", (int)child);
     // 这一笔决定进程到底有没有进分组：写失败就说明限额不会生效，不能装作装好了
-    if (!cg_write(path + "/cgroup.procs", buf)) {
+    ok = cg_write(path + "/cgroup.procs", buf) && ok;
+    if (!ok) {
         rmdir(path.c_str());
         return "";
     }
@@ -282,14 +284,20 @@ static int child_entry(void* arg) {
         perror("bind /usr");
         _exit(126);
     }
-    mount(nullptr, (root + "/usr").c_str(), nullptr,
-          MS_REMOUNT | MS_BIND | MS_RDONLY, nullptr);
+    // 只读重挂失败意味着 /usr 可能仍可写，属于必须终止的安全违约
+    if (mount(nullptr, (root + "/usr").c_str(), nullptr,
+              MS_REMOUNT | MS_BIND | MS_RDONLY, nullptr) != 0) {
+        perror("remount /usr ro");
+        _exit(126);
+    }
 
-    // usrmerge 之后这些顶层目录都是指向 /usr 的符号链接
+    // usrmerge 之后这些顶层目录都是指向 /usr 的符号链接。缺任何一个后面的 exec 都会失败，
+    // 与其让 pid 1 带着半个根文件系统跑起来，不如在这里终止。
     auto link_to = [&root](const char* target, const char* name) {
         std::string p = root + "/" + name;
         if (symlink(target, p.c_str()) != 0) {
-            fprintf(stderr, "[warn] symlink %s: %s\n", p.c_str(), strerror(errno));
+            fprintf(stderr, "[error] symlink %s: %s\n", p.c_str(), strerror(errno));
+            _exit(126);
         }
     };
     link_to("usr/bin", "bin");
@@ -297,11 +305,12 @@ static int child_entry(void* arg) {
     link_to("usr/lib64", "lib64");
     link_to("usr/sbin", "sbin");
 
-    // 可写的临时目录，限 64M
+    // 可写的临时目录，限 64M。/tmp 挂不上意味着写入会落到别处（可能不可写也可能无限），必须终止。
     mkdir((root + "/tmp").c_str(), 0777);
     if (mount("tmpfs", (root + "/tmp").c_str(), "tmpfs",
               MS_NOSUID | MS_NODEV, "size=64m") != 0) {
-        fprintf(stderr, "[warn] tmpfs mount /tmp: %s\n", strerror(errno));
+        fprintf(stderr, "[error] tmpfs mount /tmp: %s\n", strerror(errno));
+        _exit(126);
     }
 
     // 把待执行的代码挂进来
@@ -464,10 +473,23 @@ int main(int argc, char** argv) {
     // 子进程被 sync_pipe 挡着还没动，正好趁这个窗口把它关进 cgroup
     std::string cg = cg_setup(pid, a.memory_mb, a.max_pids);
 
-    // 沙箱自身降级不能静默：cgroup 不可用时限额全部失效，调用方必须看得见
-    std::string sandbox_error;
+    // 强制安全步骤失败即拒绝执行：不放行子进程、杀掉它、返回结构化错误。
+    // 降级执行等于在没有限额的情况下跑不可信代码，不能以"能跑"换"不安全"。
+    auto fail_closed = [&](const std::string& msg) {
+        kill(pid, SIGKILL);
+        int st = 0;
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+        printf("{\n");
+        printf("  \"exit_code\": 126,\n");
+        printf("  \"killed_reason\": null,\n");
+        printf("  \"sandbox_error\": \"%s\",\n", json_escape(msg).c_str());
+        printf("  \"wall_ms\": 0,\n  \"cpu_ms\": 0,\n  \"peak_mem_kb\": 0,\n");
+        printf("  \"stdout\": \"\",\n  \"stderr\": \"\"\n}\n");
+        exit(1);
+    };
+
     if (cg.empty()) {
-        sandbox_error = "cgroup 不可用，内存/进程数/CPU 限额未生效，超时只能杀直接子进程";
+        fail_closed("cgroup 不可用：内存/进程数/CPU 限额无法生效，拒绝执行");
     }
 
     // user namespace 映射：容器内 uid/gid 0 映射到外部低权账号。
@@ -481,13 +503,16 @@ int main(int argc, char** argv) {
 
     char path[64], mapbuf[64];
     snprintf(path, sizeof(path), "/proc/%d/setgroups", pid);
-    write_file(path, "deny");
+    bool map_ok = write_file(path, "deny");
     snprintf(path, sizeof(path), "/proc/%d/uid_map", pid);
     snprintf(mapbuf, sizeof(mapbuf), "0 %d 1\n", (int)outer_uid);
-    write_file(path, mapbuf);
+    map_ok = write_file(path, mapbuf) && map_ok;
     snprintf(path, sizeof(path), "/proc/%d/gid_map", pid);
     snprintf(mapbuf, sizeof(mapbuf), "0 %d 1\n", (int)outer_gid);
-    write_file(path, mapbuf);
+    map_ok = write_file(path, mapbuf) && map_ok;
+    if (!map_ok) {
+        fail_closed("user namespace 映射失败：无法完成降权，拒绝执行");
+    }
 
     // 放行子进程
     if (write(sync_pipe[1], "x", 1) != 1) perror("sync");
@@ -587,6 +612,9 @@ int main(int argc, char** argv) {
     const char* reason = nullptr;
     if (cg_oom_killed(cg)) reason = "\"oom\"";
     else if (timed_out) reason = "\"timeout\"";
+
+    // fail-closed 之后，能走到这里说明前置安全步骤全部成立，降级字段恒为 null
+    std::string sandbox_error;
 
     std::string err_json =
         sandbox_error.empty() ? "null" : "\"" + json_escape(sandbox_error) + "\"";
