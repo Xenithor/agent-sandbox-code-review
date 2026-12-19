@@ -98,21 +98,23 @@ seccomp 用黑名单而非白名单：Python 启动本身涉及上百个系统�
 
 ## 验收结果
 
-`tests/step6.sh` 包含 11 条检查，历史运行使用 root 与可写 cgroup。cgroup 不可用时当前程序会拒绝执行。以下为此前一轮记录，不代表最近改动已复测：
+`tests/step6.sh` 包含 11 条检查，需要 root 与可写 cgroup。cgroup 不可用时程序拒绝执行。下表为 2026-12-19 21:30 的构建（含初始化失败上报与清理改动）在 root 下重跑的结果，11 条全部符合预期，`sandbox_error` 均为 `null`：
 
 | # | 用例 | 关键结果 |
 |---|---|---|
 | 1 | 文件系统隔离 | 宿主路径全部不可见，`/usr` 只读，`/` 不可写，根目录只剩 `bin lib lib64 proc sbin tmp usr work` |
 | 2 | 死循环 | `exit_code 137`，`killed_reason "timeout"`，`wall_ms 2001`（timeout 设 2000） |
-| 3 | 内存超限 | `exit_code 137`，`killed_reason "oom"`，`peak_mem_kb 267272`（`memory-mb 256`） |
+| 3 | 内存超限 | `exit_code 137`，`killed_reason "oom"`，`peak_mem_kb 266204`（`memory-mb 256`） |
 | 4 | fork 炸弹 | 第 62 次 fork 后 `EAGAIN(11) Resource temporarily unavailable` |
 | 5 | 网络 | `ifaces ['lo']`，connect 返回 `ENETUNREACH(101)` |
 | 6 | PID namespace | `self_pid 1`，`self_ppid 0`，`/proc` 只可见 `1` |
-| 7 | 正常程序 | `exit_code 0`，输出 `3`，`cpu_ms 46`，`peak_mem_kb 10404` |
+| 7 | 正常程序 | `exit_code 0`，输出 `3`，`cpu_ms 47`，`peak_mem_kb 10384` |
 | 8 | 异常返回 | `ok false / ZeroDivisionError`，进程不崩，`exit_code 0` |
 | 9 | 写 `/tmp` 超 16MB | `EFBIG(27)`，`written_mb 16`，`on_disk_kb 16384` |
 | 10 | 写 `/work` 超 16MB | `EFBIG(27)`，`on_disk_kb 16384` |
 | 11 | 权限与 fd 收口 | `CapEff` `CapPrm` 均为 `0`，`NoNewPrivs 1`，可见 fd 仅 `[0, 1, 2]` |
+
+非 root 下的失败路径也实测过：以普通用户身份跑同一构建，`cgroup.procs` 写入返回 `Permission denied`，程序输出 `exit_code 126`、`sandbox_error "cgroup 不可用：内存/进程数/CPU 限额无法生效，拒绝执行"`，退出码 1；事后 `/sys/fs/cgroup/sandbox` 下无 `sb-*` 残留，`/tmp` 下无临时目录。初始化失败时的挂载、软链、tmpfs 分支由 `tests/init_failures.cpp` 以 mock 覆盖（`unshare` 返回 `EPERM`），在 Linux 上编译运行退出码 0。
 
 ## 常驻服务模式（供容器内的 worker 调用）
 
