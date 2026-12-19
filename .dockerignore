@@ -16,4 +16,7 @@ eval/projects
 .DS_Store
 docs
 *.md
+!docs/
+!docs/规范文档/
+!docs/规范文档/*.md
 deploy

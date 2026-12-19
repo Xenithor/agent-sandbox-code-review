@@ -1,4 +1,24 @@
-# 多智能体代码审查系统
+# SandboxReview · 多智能体代码审查系统
+
+**Multi-agent code review with execution evidence from a C++ Linux sandbox.**
+
+SandboxReview 是一个面向 Python 代码的多智能体审查项目。它将 Agent 审查、PostgreSQL 任务调度和 C++ Linux 沙箱串联起来，尝试用执行结果辅助核实可复现的问题。
+
+## 工作台预览
+
+![SandboxReview 代码审查工作台](docs/assets/review-dashboard.png)
+
+工作台支持提交服务端文件路径、查看任务状态、审查结果和工具输出。最近任务保存在当前浏览器中；沙箱由 Agent 按需调用，页面不会将所有问题标记为已执行验证。
+
+## 项目重点
+
+- **多智能体审查**：Reviewer 发现问题，Verifier 复核，Summarizer 汇总；支持读取文件、搜索、静态分析和调用沙箱。
+- **C++ Linux 沙箱**：使用 namespace、`pivot_root`、cgroup v2、seccomp、`epoll` 和 `timerfd` 隔离并监督 Python 函数执行。
+- **持久化任务**：FastAPI 接收请求，PostgreSQL 与 `FOR UPDATE SKIP LOCKED` 协作分发任务，Worker 支持超时重试和过期任务回收。
+- **证据与可观测性**：任务结果保存工具输出，事件库记录 Agent 节点、工具调用和部分 token 用量。
+- **评测与压测**：包含代码审查用例、标注数据及沙箱、API 和完整任务链路的历史测试记录。
+
+> 当前为研究与工程实践项目。执行验证由模型按需触发，尚不保证每条结论都有执行证据。部署与沙箱的权限边界仍需完善，请勿直接向不可信用户开放。
 
 ## 1. 问题
 
@@ -11,7 +31,7 @@ Agent 审查  →  后端调度  →  隔离执行
 （找出可疑）   （排队并发）   （真跑一遍）
 ```
 
-审查者提出的每条结论，都能落到隔离沙箱里执行验证，用真实的 `ZeroDivisionError`、真实的返回值来判断对错。
+对于能够用单个 Python 函数调用复现的问题，Agent 可以调用隔离沙箱，并将异常或返回值作为复核材料。其他问题仍可能依靠静态分析或模型判断，未经复核的条目目前也可能被标为 confirmed。
 
 ## 2. 思路
 
@@ -31,7 +51,7 @@ reviewer → verifier → summarizer   ← 三 Agent 协作 + 工具调用
 namespace + pivot_root + cgroup v2 + seccomp + capset
 ```
 
-关键取舍：**沙箱不能让业务进程带着 root 跑，业务进程也不能自己建沙箱**。所以沙箱被拆成一个只做执行的常驻服务，以 root 运行、只暴露一个 unix socket；worker 在容器里通过只读挂载的 socket 调用它。权限域和执行域彻底分开。
+沙箱被拆成宿主机上的常驻服务，worker 通过 Unix Socket 调用它。当前服务以 root 运行，Socket 权限为 `0666`，调用边界仍需收紧；只读挂载 Socket 所在目录不限制 Socket 连接。
 
 ## 3. 方案
 
@@ -50,10 +70,11 @@ namespace + pivot_root + cgroup v2 + seccomp + capset
 
 ### 3.2 后端调度
 
-- `tasks` 表 + `FOR UPDATE SKIP LOCKED`，不用 Redis：跨进程、跨机器都成立，worker 崩溃时连接断开自动释放锁
-- **任务语义是至少一次，不是恰好一次**：`SKIP LOCKED` 只保证同一时刻不会被两个 worker 领取；worker 领取后崩溃，任务会被 `reclaim_stale` 放回队列重跑。实测的 `attempts` 全 1 只说明"这批没发生过重复"，不等于结构上排除了重复
-- 超时不判死：任务回 `queued` 重试，`attempts >= 3` 才判 `failed`（一次模型抖动不该等于任务丢失）
-- 任务硬超时 300s：`litellm` 的 `timeout` 实测不生效（会卡在 socket 读），到点标记失败并退出进程，靠容器重启换干净进程
+- `tasks` 表 + `FOR UPDATE SKIP LOCKED` 领取任务；领取事务提交后行锁释放，执行期间不持锁
+- **任务语义是至少一次，不是恰好一次**：`SKIP LOCKED` 防止同一排队任务被并发领取；领取后的任务可能被回收并重新执行。旧 Worker 如果仍在运行，可能与新执行重叠并覆盖结果。实测的 `attempts` 全 1 只说明这批没有重复领取
+- 超时回 `queued` 重试，达到 3 次才判 `failed`；Worker 崩溃后的过期任务回收也检查该上限。其他执行异常当前直接标记失败
+- 任务硬超时默认 300s：记录的 `litellm` 调用曾卡在 socket 读；超时后按重试次数入队或判失败，Worker 退出并由容器重启
+- PostgreSQL 使用每进程连接池（最小 1、最大 8、获取超时 5 秒）；部署的连接总量随进程数增加
 - 观测与结果都落盘：`events.db` 挂 `/data`，`run_tests` 的工具输出写进 `tasks.result`
 
 ### 3.3 隔离执行（C++ 沙箱）
@@ -68,13 +89,15 @@ namespace + pivot_root + cgroup v2 + seccomp + capset
 | 单文件大小 | `setrlimit(RLIMIT_FSIZE)` 16MB |
 | 超时 | `timerfd` + `cgroup.kill`（进程在独立 pid ns 里，宿主信号打不到） |
 | 内存归因 | 读 `memory.events` 的 `oom_kill`，报 `killed_reason: "oom"` |
-| 降级可见性 | cgroup 不可用时输出 `sandbox_error` 字段，不静默失效 |
+| 初始化失败 | cgroup、映射或其他关键隔离步骤失败时停止执行，返回 `sandbox_error`；清理失败也会报告 |
 
 两道独立防线：capability 清零让 `mount`/`ptrace` 这类调用天然 `EPERM`，seccomp 再拦一层——即使黑名单漏一个 syscall，进程也没有权限执行。
 
 ## 4. 数据
 
-### 4.1 审查质量（阶段 1，21 用例 / 50 缺陷组 / 57 细粒度答案）
+### 4.1 审查质量（历史阶段 1，21 用例 / 50 缺陷组 / 57 细粒度答案）
+
+下列三轮记录使用 reviewer v4；当前配置为 v6，这些数字不能直接代表当前版本。
 
 | 指标 | 值 | 口径 |
 |---|---|---|
@@ -85,7 +108,9 @@ namespace + pivot_root + cgroup v2 + seccomp + capset
 | 精确率 | 62.0% | 波动 60–64%，只能给区间 |
 | 跨文件用例 | 2/8 | 3 个用例合计，明显的弱项 |
 
-### 4.2 沙箱隔离（11 条攻击用例，全部实跑）
+### 4.2 沙箱隔离（历史测试，11 条用例）
+
+以下为已有实跑记录，不代表最近初始化和清理改动已经在具备完整权限的 Linux 环境复测，也不构成生产级安全证明。
 
 | 用例 | 实测结果 |
 |---|---|
@@ -124,29 +149,53 @@ namespace + pivot_root + cgroup v2 + seccomp + capset
 
 延迟必须分两个口径：`started_at → finished_at` 是服务处理时间，`created_at → finished_at` 是用户实际等待（含排队，单 worker 下约等于队列位置 × 167 秒）。
 
-**这些数字不能推出的结论**：n=5/6 不能当 SLA；只测到 2 个 worker，第 3 个的内存可行性未测（当前宿主 available 536 MB）；沙箱单机吞吐约 19 QPS 的成本结构已定位（解释器启动约 30ms + 沙箱约 18ms，非内核锁）。完整方法与边界见 [docs/benchmark.md](docs/benchmark.md)。
+以上为同机压测历史结果。完整链路 n=5/6，不能作为 SLA；第三个 Worker 的内存可行性未测。沙箱 quick 的 19 QPS 是特定环境和负载下的结果；分层实验显示 Python 启动及沙箱建立有明显成本，具体瓶颈尚未证实。成功口径及脚本统计限制见 [docs/benchmark.md](docs/benchmark.md)。
 
 ## 5. 快速开始
 
+### 本地命令行
+
+在仓库根目录执行。模型审查需要配置供应商密钥并访问模型服务；本地沙箱需要 Linux 环境。
+
 ```bash
-# 本地跑审查（macOS 可用，沙箱部分需 Linux）
-python -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env                     # 填 DASHSCOPE_API_KEY（默认四个角色都用 qwen3.8-flash）
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env
+# 按 .env.example 配置模型及 API 密钥
+.venv/bin/python -m src.main review eval/cases/case_01.py
+.venv/bin/pytest -q
+```
 
-.venv/bin/python -m src.main review eval/cases/case_01.py   # 审查单个文件
-.venv/bin/python -m src.main eval                           # 离线评测
-.venv/bin/python -m src.replay <session_id>                 # 回放某次审查
-.venv/bin/pytest -q                                         # 58 个单测
+### 服务与工作台
 
-# 服务器：服务化
-cd deploy && docker compose up -d        # api + worker + db
-curl -s -XPOST localhost:8000/review -H 'content-type: application/json' \
-  -d '{"path":"src/tools.py","session_id":"demo"}'
-curl -s localhost:8000/tasks/<返回的 task_id>   # 查结果（queued → running → done）
+在仓库根目录执行。先根据实际环境调整 `deploy/docker-compose.yml` 中的宿主机数据与 Socket 路径，并准备 `.env`。
 
-# 服务器：沙箱（需 root 一次）
-cp sandbox/sandbox.service /etc/systemd/system/ && systemctl enable --now sandbox
-cd sandbox && bash tests/step6.sh        # 11 条隔离验收
+```bash
+docker compose -f deploy/docker-compose.yml up -d --build
+```
+
+浏览器访问 `http://localhost:8000/`。也可以通过 API 提交并查询任务：
+
+```bash
+curl -s -X POST http://localhost:8000/review \
+  -H 'content-type: application/json' \
+  -d '{"path":"src/tools.py"}'
+# 将 1 替换为返回的 task_id
+curl -s http://localhost:8000/tasks/1
+```
+
+Docker Compose 启动 API、Worker 和数据库；沙箱服务需要在 Linux 宿主机上另行编译和配置。沙箱运行前提、Socket 路径及测试方式见 [sandbox/README.md](sandbox/README.md)。模型是否调用沙箱取决于审查过程，服务未就绪时工具会返回错误。
+
+## 项目结构
+
+```text
+src/             API、Worker、Agent 流程、工具与工作台
+sandbox/         C++ Linux 执行器与 Unix Socket 服务
+agent_console/   事件记录与只读会话控制台
+eval/            评测用例与标注
+loadtest/        压测脚本
+deploy/          Docker Compose 与镜像配置
+docs/            测试记录、规范和设计文档
 ```
 
 ## 6. 已知限制
@@ -157,12 +206,12 @@ cd sandbox && bash tests/step6.sh        # 11 条隔离验收
 | 无 `/dev` 挂载 | 需要 `/dev/null`、`/dev/urandom` 的代码会失败 |
 | `/work` 可写且无总量配额 | 单文件限 16MB，但文件个数不限 |
 | `peak_mem_kb` 多进程虚高 | 各进程 `VmHWM` 相加，共享页重复计入（fork 用例报 268MB） |
-| `reclaim_stale` 不检查 `attempts` | worker 反复崩溃时同一任务会被无限捞回 |
+| 回收没有租约代际保护 | 旧 Worker 恢复后可能覆盖新执行结果 |
 | `cpu.max` 硬编码 0.5 核 | 不能按任务调整 |
-| 沙箱吞吐约 19 QPS，不随并发提升 | 单次成本 = 解释器启动约 30ms + 沙箱约 18ms，2 vCPU 下已饱和 |
+| 沙箱 quick 吞吐在已有测试中约 19 QPS | 增加并发未提高该批吞吐；具体瓶颈待进一步验证 |
 | 精确率 60–64% 波动 | 只能说区间，不能说点值 |
 | 跨文件审查弱（2/8） | 单文件能力强，跨文件关联弱 |
-| 模型产出不稳定 | `temperature=0` 下工具调用次数仍在 20–24 波动 |
-| 模型会伪造工具名 | 实测出现过 `run_file_exists`，返回「未知工具」后自行改道 |
+| 模型产出不稳定 | `temperature=0` 下工具调用次数仍波动，173 个会话实测 10–30 次（中位 14） |
+| 模型会伪造工具名 | 实测出现过 `run_file`，返回「未知工具」后自行改道 |
 
 更细的问题、根因与证据见 [docs/踩坑记录.md](docs/踩坑记录.md)，分阶段计划见 [docs/阶段计划.md](docs/阶段计划.md)。

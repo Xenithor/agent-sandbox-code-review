@@ -2,7 +2,7 @@
 
 用 `clone` + namespace + cgroup v2 + seccomp-BPF 隔离执行一段不可信的 Python 代码，返回它的输出、退出码、CPU 时间与峰值内存。
 
-实测环境：Ubuntu 22.04，内核 `5.15.0-142-generic`，cgroup v2 unified，2 vCPU / 1.6 GiB。
+历史测试环境：Ubuntu 22.04，内核 `5.15.0-142-generic`，cgroup v2 unified，2 vCPU / 1.6 GiB。下列实测数据来自此前运行，最近的初始化检查和清理改动尚未在具备完整权限的 Linux 环境复测。
 
 ## 编译
 
@@ -14,7 +14,7 @@ g++ -O2 -std=c++17 -Wall -o sandbox src/main.cpp
 
 ## 运行前提
 
-- **需要 root**，或具备创建 user namespace 权限的账号
+- 需要具备创建 user namespace 和其他隔离资源的权限；历史测试使用 root，能否执行还取决于内核和运行环境配置
 - **cgroup v2 可写**。运行账号要对 `/sys/fs/cgroup/sandbox` 有写权限：
 
 ```bash
@@ -22,7 +22,7 @@ mkdir -p /sys/fs/cgroup/sandbox
 chown <运行账号>:<运行账号> /sys/fs/cgroup/sandbox
 ```
 
-cgroup 不可用时不会报错退出，只在 stderr 打一行 `[warn] cgroup 不可用`，此时**内存、进程数、CPU 时间限额全部失效**，只有超时强杀仍然生效（但非 root 时 `cgroup.kill` 不可用，退化为 `kill(pid)`，打不到 pid namespace 里的孙进程）。
+cgroup 无法创建、限额或进组写入失败时，执行器拒绝运行目标代码，返回非空 `sandbox_error`。关键隔离步骤失败也会停止初始化。初始化错误和清理错误需要由调用方检查；当前实现不能仅凭返回值证明沙箱具备生产级安全性。
 
 ## 用法
 
@@ -62,11 +62,11 @@ cgroup 不可用时不会报错退出，只在 stderr 打一行 `[warn] cgroup �
 |---|---|
 | `exit_code` | 正常退出为退出码，被信号杀死为 `128 + 信号号` |
 | `killed_reason` | `"oom"` / `"timeout"` / `null`，按下述顺序判定 |
-| `sandbox_error` | `null` 表示沙箱自身一切正常；非空字符串表示隔离能力降级，当前只有一种取值：cgroup 不可用 |
+| `sandbox_error` | 非空表示初始化、监控或清理过程中报告了错误；`null` 表示未报告这些错误，不构成安全保证 |
 | `wall_ms` | 从 clone 到回收的总墙钟时间 |
-| `cpu_ms` | cgroup `cpu.stat` 的 `usage_usec`，覆盖 cgroup 内所有进程；cgroup 不可用时退回 `wait4` 的 `rusage`，只含直接子进程 |
+| `cpu_ms` | 正常执行优先读取 cgroup `cpu.stat` 的 `usage_usec`；统计不可用时退回 `wait4` 的 `rusage`，仅含直接子进程。初始化提前失败时返回 0 |
 | `peak_mem_kb` | 见下方说明 |
-| `stdout` / `stderr` | 各最多收 1MB，超出部分直接丢弃且无提示 |
+| `stdout` / `stderr` | 各约 1MB，最后一次读取可能略微超过上限；后续输出丢弃且无截断提示 |
 
 `killed_reason` 判定顺序：
 
@@ -98,7 +98,7 @@ seccomp 用黑名单而非白名单：Python 启动本身涉及上百个系统�
 
 ## 验收结果
 
-`tests/step6.sh` 共 11 条，必须用 root 跑（否则 cgroup 相关用例静默失效，`sandbox_error` 字段会显式报出来）。以下数值取自其中一轮，`peak_mem_kb` 每次有几百 KB 的波动，属正常：
+`tests/step6.sh` 包含 11 条检查，历史运行使用 root 与可写 cgroup。cgroup 不可用时当前程序会拒绝执行。以下为此前一轮记录，不代表最近改动已复测：
 
 | # | 用例 | 关键结果 |
 |---|---|---|
@@ -135,8 +135,8 @@ sudo python3 service.py --socket /home/xh/run/sandbox.sock
 - **`/work` 是读写 bind**，宿主临时目录对容器内可写。单个文件被 16MB 限住，但可以创建多个文件、删除文件。
 - **16MB 文件上限硬编码**，合法的超大文件写入也会失败，且不能通过命令行调整。位置在 `src/main.cpp` 的 `child_entry` 内。
 - **CPU 上限硬编码 0.5 核**（`cpu.max = 50000 100000`），不能调。
-- **cgroup 不可用时限额失效**。此时返回的 JSON 里 `sandbox_error` 非空，`cpu_ms` 退化为 `rusage` 口径（只含直接子进程），超时只能杀直接子进程。
-- **cgroup 目录清理有 1 秒上限**。`cgroup.kill` 之后进程还没死透时 `rmdir` 会 `EBUSY`，代码最多重试 20 次、每次间隔 50ms。若 1 秒内仍未退干净，`rmdir` 失败并打一行 `[warn]`，`/sys/fs/cgroup/sandbox/` 下会留一个空目录，需要手工清。
+- **cgroup 或关键隔离初始化失败时拒绝执行**。返回非空 `sandbox_error`；最近的错误及清理路径仍需在具备完整权限的 Linux 环境复测。
+- **cgroup 目录清理有重试上限**。`rmdir` 遇到 `EBUSY` 最多重试 20 次、每次间隔 50ms；失败会报告 `sandbox_error` 并保留临时目录供排查。残留 cgroup 可能仍有活动进程，应先检查再处理。
 - 内核 5.15 没有 `memory.peak`，峰值内存靠 `VmHWM` 采样，采样间隔 200ms，短命进程的峰值可能漏采（此时由 `ru_maxrss` 兜底，但 `ru_maxrss` 只含直接子进程）。
 - 单路输出 1MB 截断，无截断标记。
 - seccomp 黑名单不拦 `clone` / `fork`，进程数只靠 `pids.max` 约束。

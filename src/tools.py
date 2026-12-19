@@ -247,7 +247,7 @@ def _format_run(result):
 
     parts = [head]
     if result.get("sandbox_error"):
-        parts.append(f"沙箱降级：{result['sandbox_error']}")
+        parts.append(f"沙箱错误：{result['sandbox_error']}")
 
     payload = None
     for line in (result.get("stdout") or "").splitlines():

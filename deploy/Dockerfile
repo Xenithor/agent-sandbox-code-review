@@ -11,6 +11,7 @@ RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ -r req
 
 COPY src/ ./src/
 COPY agent_console/ ./agent_console/
+COPY docs/规范文档/ ./docs/规范文档/
 
 EXPOSE 8000
 

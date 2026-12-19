@@ -1,5 +1,8 @@
 """HTTP 接口：审查、在线指标、session 查询与人工接管标记。"""
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from src.db import init_schema
@@ -10,6 +13,11 @@ from src.tracing import record_takeover, store
 
 app = FastAPI(title="多智能体代码审查")
 init_schema()
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(Path(__file__).parent / "dashboard.html")
 
 
 class ReviewRequest(BaseModel):

@@ -78,7 +78,7 @@ def test_run_tests_shows_exception_and_degrade(monkeypatch, tmp_path):
     monkeypatch.setenv("SANDBOX_BIN", str(exe))
     out = call_tool("run_tests", {"code": "def main():\n    return 1/0\n"})
     assert "抛出 ZeroDivisionError：division by zero" in out
-    assert "沙箱降级" in out
+    assert "沙箱错误" in out
     assert "Traceback" in out
 
 
