@@ -11,3 +11,4 @@ events.db
 .DS_Store
 .idea/
 eval/logs/
+*.pdf
